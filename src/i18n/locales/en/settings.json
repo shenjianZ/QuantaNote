@@ -37,7 +37,20 @@
     "apiKeyManage": "Manage",
     "chatModel": "Default chat model",
     "chatModelDesc": "Model used by the AI chat panel (per-session override supported)",
-    "chatModelDefault": "Follow global model"
+    "chatModelDefault": "Follow global model",
+    "embeddingGroup": "Ask all notes",
+    "ragToggle": "Enable full-library retrieval",
+    "ragToggleDesc": "Automatically retrieve related notes into context and cite them as [n] (retrieval is local; only cited snippets are sent to the AI service)",
+    "embeddingModel": "Local embedding model",
+    "embeddingNotDownloaded": "Not downloaded",
+    "embeddingDownloadBtn": "Download model (~90MB)",
+    "embeddingDownloaded": "Ready",
+    "embeddingIndexed": "{{count}} notes indexed",
+    "embeddingRebuildBtn": "Rebuild index",
+    "embeddingRebuildConfirm": "Rebuild embeddings for all notes? This may take minutes for large libraries.",
+    "embeddingRebuilt": "Indexed {{count}} notes",
+    "embeddingMirror": "Download mirror (optional)",
+    "embeddingMirrorDesc": "Defaults to HuggingFace; use a mirror like https://hf-mirror.com if needed"
   },
   "appearance": {
     "description": "Theme, language, accent color, and window behavior",
@@ -210,7 +223,10 @@
     "clearSqlLog": "Clear SQL Log",
     "syncTitle": "Data Sync",
     "locale": "Language",
-    "localeDesc": "Switch interface display language"
+    "localeDesc": "Switch interface display language",
+    "markdownExport": "Export Markdown",
+    "markdownExportDesc": "Export all notes as .md files in a ZIP, with attachments under attachments/",
+    "markdownSummary": "Exported {{count}} notes · {{attachments}} attachments"
   },
   "about": {
     "description": "A local-first note management tool",

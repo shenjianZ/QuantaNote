@@ -10,11 +10,60 @@ use crate::models::sync::*;
 use crate::services::sync_service;
 use crate::sync::state::SyncStateManager;
 use crate::sync::transport::SyncTransport;
+use crate::sync::transport::SyncTransportApi as _;
 
 fn ensure_device_id(config: &mut SyncConfig) {
     if config.device_id.is_empty() {
         config.device_id = uuid::Uuid::new_v4().to_string();
     }
+}
+
+/// 按 backend 构造传输层：webdav 走哑存储适配，其余走官方 HTTP 服务器（含 token 刷新回调）。
+fn build_transport(
+    config: &SyncConfig,
+    db: &DbState,
+    state_cfg_clone: &Arc<Mutex<SyncConfig>>,
+    shared_cfg_clone: &Arc<Mutex<SyncConfig>>,
+) -> crate::sync::transport::AnySyncTransport {
+    if config.backend == "webdav" {
+        let webdav = crate::sync::webdav_config::load_webdav_config(db);
+        let store = match crate::sync::webdav_config::load_webdav_password() {
+            Ok(password) => crate::sync::webdav_transport::HttpWebDavStore::new(
+                &webdav.endpoint,
+                &webdav.username,
+                &password,
+            ),
+            Err(_) => crate::sync::webdav_transport::HttpWebDavStore::new(
+                &webdav.endpoint,
+                &webdav.username,
+                "",
+            ),
+        };
+        return crate::sync::transport::AnySyncTransport::WebDav(
+            crate::sync::webdav_transport::WebDavSyncTransport::new(store, &webdav.remote_dir),
+        );
+    }
+
+    let db_clone = db.clone();
+    let state_cfg = state_cfg_clone.clone();
+    let shared_cfg = shared_cfg_clone.clone();
+    crate::sync::transport::AnySyncTransport::Http(SyncTransport::new_with_callback(
+        &config.server_url,
+        &config.access_token,
+        &config.refresh_token,
+        &config.device_id,
+        Box::new(move |new_access, new_refresh| {
+            if let Ok(mut cfg) = shared_cfg.lock() {
+                cfg.access_token = new_access.clone();
+                cfg.refresh_token = new_refresh.clone();
+                let _ = sync_service::save_sync_config(&db_clone, &cfg);
+            }
+            if let Ok(mut state_cfg) = state_cfg.lock() {
+                state_cfg.access_token = new_access;
+                state_cfg.refresh_token = new_refresh;
+            }
+        }),
+    ))
 }
 
 struct SyncGuard<'a>(&'a AtomicBool);
@@ -126,7 +175,19 @@ pub async fn trigger_sync(
         return Err(AppError::SyncError("同步未启用".to_string()));
     }
 
-    if config.access_token.is_empty() {
+    if config.backend == "webdav" {
+        let webdav = crate::sync::webdav_config::load_webdav_config(&db);
+        if webdav.endpoint.trim().is_empty() {
+            return Err(AppError::SyncError(
+                "尚未配置 WebDAV 地址，请先在同步设置中配置".to_string(),
+            ));
+        }
+        if !webdav.password_configured {
+            return Err(AppError::SyncError(
+                "尚未配置 WebDAV 应用密码，请先在同步设置中配置".to_string(),
+            ));
+        }
+    } else if config.access_token.is_empty() {
         return Err(AppError::SyncError("未登录".to_string()));
     }
 
@@ -157,24 +218,7 @@ pub async fn trigger_sync(
         let shared_config = Arc::new(Mutex::new(config.clone()));
         let db_clone = db.inner().clone();
         let shared_cfg_clone = shared_config.clone();
-        let transport = SyncTransport::new_with_callback(
-            &config.server_url,
-            &config.access_token,
-            &config.refresh_token,
-            &config.device_id,
-            Box::new(move |new_access, new_refresh| {
-                if let Ok(mut cfg) = shared_cfg_clone.lock() {
-                    cfg.access_token = new_access.clone();
-                    cfg.refresh_token = new_refresh.clone();
-                    let _ = sync_service::save_sync_config(&db_clone, &cfg);
-                }
-                // 同步更新 sync_state.config，确保后续 command 能拿到最新 token
-                if let Ok(mut state_cfg) = state_cfg_clone.lock() {
-                    state_cfg.access_token = new_access;
-                    state_cfg.refresh_token = new_refresh;
-                }
-            }),
-        );
+        let transport = build_transport(&config, &db_clone, &state_cfg_clone, &shared_cfg_clone);
         let sm = engine.state_manager().clone();
         (transport, sm, shared_config)
     };
@@ -598,23 +642,7 @@ pub async fn resolve_sync_conflicts(
     let db_clone = db.inner().clone();
     let shared_cfg_clone = shared_config.clone();
     let state_cfg_clone = sync_state.config.clone();
-    let transport = SyncTransport::new_with_callback(
-        &config.server_url,
-        &config.access_token,
-        &config.refresh_token,
-        &config.device_id,
-        Box::new(move |new_access, new_refresh| {
-            if let Ok(mut cfg) = shared_cfg_clone.lock() {
-                cfg.access_token = new_access.clone();
-                cfg.refresh_token = new_refresh.clone();
-                let _ = sync_service::save_sync_config(&db_clone, &cfg);
-            }
-            if let Ok(mut state_cfg) = state_cfg_clone.lock() {
-                state_cfg.access_token = new_access;
-                state_cfg.refresh_token = new_refresh;
-            }
-        }),
-    );
+    let transport = build_transport(&config, &db_clone, &state_cfg_clone, &shared_cfg_clone);
 
     let mut result = SyncResult {
         pushed: 0,
@@ -831,4 +859,50 @@ pub async fn send_verify_code(
 ) -> Result<(), AppError> {
     let transport = SyncTransport::new(&server_url, "", "", "default");
     transport.send_verify_code(&email, &lang).await
+}
+
+// --- WebDAV 真同步配置 ---
+
+#[tauri::command]
+pub fn get_webdav_sync_config(
+    db: State<'_, DbState>,
+) -> Result<crate::sync::webdav_config::WebdavSyncConfig, AppError> {
+    Ok(crate::sync::webdav_config::load_webdav_config(&db))
+}
+
+#[tauri::command]
+pub fn update_webdav_sync_config(
+    db: State<'_, DbState>,
+    config: crate::sync::webdav_config::WebdavSyncConfig,
+) -> Result<crate::sync::webdav_config::WebdavSyncConfig, AppError> {
+    crate::sync::webdav_config::save_webdav_config(&db, &config)?;
+    Ok(crate::sync::webdav_config::load_webdav_config(&db))
+}
+
+#[tauri::command]
+pub fn save_webdav_sync_password(password: String) -> Result<(), AppError> {
+    crate::sync::webdav_config::save_webdav_password(password)
+}
+
+#[tauri::command]
+pub fn clear_webdav_sync_password() -> Result<(), AppError> {
+    crate::sync::webdav_config::clear_webdav_password()
+}
+
+#[tauri::command]
+pub async fn test_webdav_sync_connection(db: State<'_, DbState>) -> Result<bool, AppError> {
+    let config = crate::sync::webdav_config::load_webdav_config(&db);
+    if config.endpoint.trim().is_empty() {
+        return Err(AppError::Validation("请先填写 WebDAV 地址".to_string()));
+    }
+    let password = crate::sync::webdav_config::load_webdav_password()?;
+    let store = crate::sync::webdav_transport::HttpWebDavStore::new(
+        &config.endpoint,
+        &config.username,
+        &password,
+    );
+    let transport =
+        crate::sync::webdav_transport::WebDavSyncTransport::new(store, &config.remote_dir);
+    use crate::sync::transport::SyncTransportApi as _;
+    transport.test_connection().await
 }

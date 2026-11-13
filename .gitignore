@@ -32,6 +32,7 @@ updater.info
 
 .env
 .gitnexus/
+.zcode/
 release.keystore
 
 # Android build outputs

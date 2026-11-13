@@ -12,7 +12,8 @@ fn row_to_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<AiChatMessageDto>
         session_id: row.get(2)?,
         role: row.get(3)?,
         content: row.get(4)?,
-        created_at: row.get(5)?,
+        refs: row.get(5)?,
+        created_at: row.get(6)?,
     })
 }
 
@@ -176,7 +177,7 @@ pub fn list_messages(db: &DbState, session_id: &str) -> Result<Vec<AiChatMessage
 
     let mut stmt = conn
         .prepare(
-            "SELECT id, item_id, session_id, role, content, created_at
+            "SELECT id, item_id, session_id, role, content, refs, created_at
              FROM ai_chat_messages
              WHERE session_id = ?1
              ORDER BY created_at ASC, rowid ASC",
@@ -197,6 +198,7 @@ pub fn insert_message(
     session_id: &str,
     role: &str,
     content: &str,
+    refs: &str,
 ) -> Result<AiChatMessageDto, AppError> {
     let session = get_session(db, session_id)?;
     let conn = db
@@ -207,9 +209,9 @@ pub fn insert_message(
     let id = ids::new_id("chat");
     let now = chrono::Utc::now().to_rfc3339();
     conn.execute(
-        "INSERT INTO ai_chat_messages (id, item_id, session_id, role, content, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![id, session.item_id, session_id, role, content, now],
+        "INSERT INTO ai_chat_messages (id, item_id, session_id, role, content, refs, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![id, session.item_id, session_id, role, content, refs, now],
     )
     .map_err(|e| AppError::Database(e.to_string()))?;
     conn.execute(
@@ -224,6 +226,7 @@ pub fn insert_message(
         session_id: session_id.to_string(),
         role: role.to_string(),
         content: content.to_string(),
+        refs: refs.to_string(),
         created_at: now,
     })
 }

@@ -22,6 +22,7 @@ import { RegisterModal } from "../auth/RegisterModal";
 import { ForgotPasswordModal } from "../auth/ForgotPasswordModal";
 import { ResetPasswordModal } from "../auth/ResetPasswordModal";
 import { ConflictResolutionModal } from "./ConflictResolutionModal";
+import { WebdavConfigCard } from "./WebdavConfigCard";
 import { Select } from "../common/Select";
 
 type AuthModal = "login" | "register" | "forgot" | "reset" | null;
@@ -74,6 +75,7 @@ export function SyncSettingsPanel({ showAccount = true }: SyncSettingsPanelProps
     }, [config.authenticated, refreshHistory, refreshDevices]);
 
     const isLoggedIn = Boolean(config.authenticated && config.user_id);
+    const isWebdav = (config.backend ?? "http") === "webdav";
 
     async function handleTestConnection() {
         if (!serverUrlInput.trim()) return;
@@ -164,7 +166,28 @@ export function SyncSettingsPanel({ showAccount = true }: SyncSettingsPanelProps
                 </label>
             </div>
 
+            {/* 同步方式：自建服务器 / WebDAV */}
+            <div className="flex items-center justify-between" data-testid="sync-backend-row">
+                <div>
+                    <div className="text-sm font-medium text-[var(--text)]">{t("backend")}</div>
+                    <div className="text-xs text-[var(--muted)]">{t("backendDesc")}</div>
+                </div>
+                <Select
+                    className="w-36"
+                    value={isWebdav ? "webdav" : "http"}
+                    onChange={(value) => updateConfig({ backend: value })}
+                    options={[
+                        { value: "http", label: t("backendHttp") },
+                        { value: "webdav", label: t("backendWebdav") },
+                    ]}
+                />
+            </div>
+
+            {/* WebDAV 连接配置 */}
+            {isWebdav && <WebdavConfigCard />}
+
             {/* 服务器地址 */}
+            {!isWebdav && (
             <div className="space-y-2">
                 <label className="text-sm font-medium text-[var(--text)]">
                     {t("serverUrl")}
@@ -207,9 +230,10 @@ export function SyncSettingsPanel({ showAccount = true }: SyncSettingsPanelProps
                     </div>
                 )}
             </div>
+            )}
 
-            {/* 账号状态 */}
-            {showAccount && (
+            {/* 账号状态（仅自建服务器模式） */}
+            {showAccount && !isWebdav && (
                 <div className="space-y-2">
                     <label className="text-sm font-medium text-[var(--text)]">
                         {t("account")}
@@ -254,8 +278,8 @@ export function SyncSettingsPanel({ showAccount = true }: SyncSettingsPanelProps
                 </div>
             )}
 
-            {/* 同步策略 */}
-            {isLoggedIn && (
+            {/* 同步策略：HTTP 需登录后可用；WebDAV 配置完成即可用 */}
+            {(isLoggedIn || isWebdav) && (
                 <>
                     <div className="space-y-3">
                         <label className="text-sm font-medium text-[var(--text)]">
@@ -460,7 +484,8 @@ export function SyncSettingsPanel({ showAccount = true }: SyncSettingsPanelProps
                         </div>
                     </div>
 
-                    {/* 设备会话与同步历史并排两栏 */}
+                    {/* 设备会话与同步历史并排两栏（仅自建服务器模式，WebDAV 无此概念） */}
+                    {!isWebdav && (
                     <div className="grid gap-4 lg:grid-cols-2">
                     {/* 设备会话 */}
                     <div data-testid="sync-devices" className="space-y-2">
@@ -578,6 +603,7 @@ export function SyncSettingsPanel({ showAccount = true }: SyncSettingsPanelProps
                         </div>
                     )}
                     </div>
+                    )}
                 </>
             )}
 

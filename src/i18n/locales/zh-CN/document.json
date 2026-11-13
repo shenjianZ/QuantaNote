@@ -98,7 +98,11 @@
     "deleteMessage": "删除该消息",
     "findRelated": "查找相关笔记",
     "findingRelated": "正在查找相关笔记…",
-    "noRelated": "没有找到相关笔记"
+    "noRelated": "没有找到相关笔记",
+    "retrievedBanner": "已检索 {{count}} 篇相关笔记",
+    "ragToggle": "全库检索",
+    "ragOn": "开",
+    "ragOff": "关"
   },
   "outline": {
     "title": "目录",
@@ -117,5 +121,13 @@
   "versionTooltip": "版本记录",
   "manualSave": "手动保存",
   "favorite": "收藏",
-  "unfavorite": "取消收藏"
+  "unfavorite": "取消收藏",
+  "export": {
+    "menuTitle": "导出笔记",
+    "menuMarkdown": "导出 Markdown (.md)",
+    "menuHtml": "导出 HTML 网页",
+    "menuImage": "导出长图 (PNG)",
+    "menuPdf": "导出 PDF",
+    "pdfWorking": "正在生成 PDF，请稍候…"
+  }
 }

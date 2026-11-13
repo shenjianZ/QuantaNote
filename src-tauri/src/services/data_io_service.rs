@@ -769,6 +769,11 @@ pub fn save_to_file(path: String, content: String) -> Result<(), AppError> {
     std::fs::write(&validated, content).map_err(|e| AppError::Io(e.to_string()))
 }
 
+pub fn save_binary_file(path: String, bytes: Vec<u8>) -> Result<(), AppError> {
+    let validated = resolve_user_path(&path)?;
+    std::fs::write(&validated, bytes).map_err(|e| AppError::Io(e.to_string()))
+}
+
 pub fn read_from_file(path: String) -> Result<String, AppError> {
     let validated = resolve_user_path(&path)?;
     std::fs::read_to_string(&validated).map_err(|e| AppError::Io(e.to_string()))

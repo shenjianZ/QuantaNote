@@ -5,6 +5,7 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { BackupManagerModal } from "../../../components/common/BackupManagerModal";
 import { ExportModal } from "../../../components/common/ExportModal";
 import { ImportModal } from "../../../components/common/ImportModal";
+import { MarkdownExportModal } from "../../../components/common/MarkdownExportModal";
 import { Select } from "../../../components/common/Select";
 import { useSettingsStore } from "../../../stores/settingsStore";
 import { useToastStore } from "../../../stores/toastStore";
@@ -68,6 +69,7 @@ export function DataSection() {
     const [exportModalOpen, setExportModalOpen] = useState(false);
     const [importModalOpen, setImportModalOpen] = useState(false);
     const [backupManagerOpen, setBackupManagerOpen] = useState(false);
+    const [markdownExportOpen, setMarkdownExportOpen] = useState(false);
 
     async function copyPath(path: string) {
         try {
@@ -185,10 +187,17 @@ export function DataSection() {
                         {t("settings:data.import")}
                     </SecondaryButton>
                 </SettingsRow>
+                <SettingsRow label={t("settings:data.markdownExport")} desc={t("settings:data.markdownExportDesc")}>
+                    <SecondaryButton data-testid="settings-export-markdown-btn" onClick={() => setMarkdownExportOpen(true)}>
+                        <FileText className="h-3.5 w-3.5" />
+                        {t("settings:data.markdownExport")}
+                    </SecondaryButton>
+                </SettingsRow>
             </SettingsGroup>
 
             <ExportModal open={exportModalOpen} onClose={() => setExportModalOpen(false)} />
             <ImportModal open={importModalOpen} onClose={() => setImportModalOpen(false)} />
+            <MarkdownExportModal open={markdownExportOpen} onClose={() => setMarkdownExportOpen(false)} />
 
             <SettingsGroup title={t("settings:data.database")}>
                 <SettingsRow label={t("settings:data.dbSize")}>

@@ -1,6 +1,8 @@
 pub mod diff;
 pub mod state;
 pub mod transport;
+pub mod webdav_config;
+pub mod webdav_transport;
 
 use crate::db::DbState;
 use crate::error::AppError;

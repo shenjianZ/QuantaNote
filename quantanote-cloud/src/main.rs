@@ -74,12 +74,26 @@ async fn main() -> anyhow::Result<()> {
     // 初始化数据库（自动创建数据库和表）
     let pool = db::init_database(&config.database).await?;
 
-    // 初始化 Redis 客户端
-    let redis_client = infra::redis::redis_client::RedisClient::new(&config.redis.build_url())
+    // 初始化 Redis 客户端；QN_REDIS_MODE=memory 时使用进程内存后端（单容器自托管，无 Redis 依赖）
+    let redis_url = if std::env::var("QN_REDIS_MODE")
+        .unwrap_or_default()
+        .eq_ignore_ascii_case("memory")
+    {
+        "memory://".to_string()
+    } else {
+        config.redis.build_url()
+    };
+    let redis_client = infra::redis::redis_client::RedisClient::new(&redis_url)
         .await
         .map_err(|e| anyhow::anyhow!("Redis 初始化失败: {}", e))?;
 
-    tracing::info!("Redis 连接池初始化成功");
+    if redis_url == "memory://" {
+        tracing::warn!(
+            "Redis 运行在进程内存模式（单实例部署）：服务重启后所有设备的 refresh token 将失效，需重新登录"
+        );
+    } else {
+        tracing::info!("Redis 连接池初始化成功");
+    }
 
     // 创建应用状态
     let app_state = AppState {

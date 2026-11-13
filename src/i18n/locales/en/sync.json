@@ -79,5 +79,22 @@
     "versions": "Versions",
     "attachments": "Attachments"
   },
-  "sessionExpired": "Session expired, please log in again"
+  "sessionExpired": "Session expired, please log in again",
+  "backend": "Sync backend",
+  "backendHttp": "Self-hosted server",
+  "backendWebdav": "WebDAV",
+  "backendDesc": "WebDAV mode stores sync data on WebDAV drives (Jianguoyun/NextCloud), no server needed",
+  "webdavEndpoint": "WebDAV endpoint",
+  "webdavEndpointPlaceholder": "https://dav.jianguoyun.com/dav/",
+  "webdavUsername": "Username (account or email)",
+  "webdavPassword": "App password",
+  "webdavPasswordConfigured": "Configured, leave empty to keep",
+  "webdavRemoteDir": "Remote directory",
+  "webdavSaveBtn": "Save config",
+  "webdavTestBtn": "Test connection",
+  "webdavTestSuccess": "WebDAV connection OK",
+  "webdavTestFailed": "WebDAV connection failed",
+  "webdavSaved": "WebDAV config saved",
+  "webdavClearPassword": "Clear password",
+  "webdavPasswordCleared": "WebDAV password cleared"
 }

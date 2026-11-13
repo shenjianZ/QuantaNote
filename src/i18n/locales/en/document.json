@@ -98,7 +98,11 @@
     "deleteMessage": "Delete message",
     "findRelated": "Find related notes",
     "findingRelated": "Finding related notes…",
-    "noRelated": "No related notes found"
+    "noRelated": "No related notes found",
+    "retrievedBanner": "Retrieved {{count}} related notes",
+    "ragToggle": "Search all notes",
+    "ragOn": "On",
+    "ragOff": "Off"
   },
   "outline": {
     "title": "Outline",
@@ -117,5 +121,13 @@
   "versionTooltip": "Version History",
   "manualSave": "Manual Save",
   "favorite": "Favorite",
-  "unfavorite": "Unfavorite"
+  "unfavorite": "Unfavorite",
+  "export": {
+    "menuTitle": "Export note",
+    "menuMarkdown": "Export Markdown (.md)",
+    "menuHtml": "Export HTML page",
+    "menuImage": "Export image (PNG)",
+    "menuPdf": "Export PDF",
+    "pdfWorking": "Generating PDF…"
+  }
 }

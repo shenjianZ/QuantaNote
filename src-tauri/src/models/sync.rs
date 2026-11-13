@@ -1,9 +1,16 @@
 use serde::{Deserialize, Serialize};
 
+fn default_backend() -> String {
+    "http".to_string()
+}
+
 /// 同步配置
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SyncConfig {
     pub enabled: bool,
+    /// 同步后端："http"（自建 quantanote-cloud 服务器）或 "webdav"。
+    #[serde(default = "default_backend")]
+    pub backend: String,
     pub server_url: String,
     /// 仅保存在进程内，永不写入 SQLite 或发送给前端。
     #[serde(skip)]
@@ -29,6 +36,7 @@ impl Default for SyncConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            backend: default_backend(),
             server_url: String::new(),
             access_token: String::new(),
             refresh_token: String::new(),

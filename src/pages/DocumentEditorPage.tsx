@@ -11,13 +11,14 @@ import { EditorDock } from "../components/dock/EditorDock";
 import { AiChatPanel } from "../components/dock/AiChatPanel";
 import type { VditorEditorHandle } from "../components/editor/VditorEditor";
 import { ContentWidthControl } from "../components/common/ContentWidthControl";
-import { generateAiSummary, generateAiTagSuggestions, getVersions, createVersion, updateVersion, restoreVersion, deleteVersion, setItemTags, type ItemDto, type SummaryMode } from "../services/tauriCommands";
+import { generateAiSummary, generateAiTagSuggestions, getVersions, createVersion, updateVersion, restoreVersion, deleteVersion, setItemTags, reindexItemEmbedding, type ItemDto, type SummaryMode } from "../services/tauriCommands";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useResponsiveContentWidth } from "../hooks/useResponsiveContentWidth";
 import { CONTENT_WIDTH_EDITOR_BASE, getDockReservedWidth } from "../utils/contentWidth";
 import { parseMarkdownOutline } from "../utils/markdownOutline";
 import { useAttachmentStore, type AttachmentDto } from "../stores/attachmentStore";
 import { AttachmentManagerModal } from "../components/common/AttachmentManagerModal";
+import { ExportMenu } from "../components/editor/ExportMenu";
 import { isImageAttachment, removeAttachmentReferences } from "../utils/markdownAttachments";
 import { getAppCommandId, APP_COMMAND_EVENT } from "../utils/appCommands";
 import { copyTextToSystemClipboard } from "../utils/clipboard";
@@ -265,6 +266,10 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
       };
       await updateItem(selectedItemId, updates);
       setSaved(true);
+      // 全库问答开启时后台刷新该篇向量索引（fire-and-forget，不阻塞保存）
+      if (useSettingsStore.getState().settings.aiRagEnabled) {
+        void reindexItemEmbedding(selectedItemId).catch(() => {});
+      }
       return true;
     } catch (e) {
       removeItemEcho(echo);
@@ -728,6 +733,13 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
             <Paperclip className="h-4 w-4" />
             {attachments.length > 0 && <span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-[var(--accent)] px-1 text-[9px] leading-4 text-white">{attachments.length}</span>}
           </button>
+          <ExportMenu
+            itemId={selectedItemId ?? ""}
+            title={title}
+            content={content}
+            attachments={attachments}
+            disabled={!selectedItemId}
+          />
           <button
             className={`grid h-9 w-9 place-items-center rounded-full ${isFavorite ? "bg-[var(--accent-soft)] text-[var(--accent)]" : "bg-transparent text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"}`}
             type="button"

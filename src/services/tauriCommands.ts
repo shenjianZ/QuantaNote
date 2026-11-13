@@ -179,7 +179,23 @@ export interface AiChatMessage {
     sessionId: string;
     role: "user" | "assistant";
     content: string;
+    /** 回答引用的笔记清单（JSON 数组字符串，解析为 AiChatMessageRef[]；空串无引用） */
+    refs?: string;
     createdAt: string;
+}
+
+export interface AiChatMessageRef {
+    index: number;
+    noteId: string;
+    title: string;
+}
+
+export interface AiChatRetrievedNote {
+    noteId: string;
+    title: string;
+    snippet: string;
+    source: "vector" | "keyword" | "hybrid";
+    refIndex: number;
 }
 
 export interface AiChatSession {
@@ -196,6 +212,8 @@ export interface AiChatSession {
 export interface AiChatExtraNote {
     title: string;
     content: string;
+    refIndex?: number;
+    noteId?: string;
 }
 
 export interface AiChatSummary {
@@ -206,6 +224,7 @@ export interface AiChatSummary {
 
 export type AiChatStreamEvent =
     | { type: "user_message"; message: AiChatMessage }
+    | { type: "retrieved"; notes: AiChatRetrievedNote[] }
     | { type: "chunk"; delta: string }
     | { type: "done"; message: AiChatMessage }
     | { type: "compressed"; summary: string; summarizedUntil: string };
@@ -259,13 +278,40 @@ export async function compressAiChatMessages(sessionId: string) {
     return invoke<AiChatSummary>("compress_ai_chat_messages", { sessionId });
 }
 
+// --- 全库问答向量索引（RAG） ---
+
+export interface EmbeddingStatus {
+    modelDownloaded: boolean;
+    runtimeReady: boolean;
+    indexedItems: number;
+    chunkCount: number;
+    modelId: string;
+    dim: number;
+}
+
+export async function getEmbeddingStatus() {
+    return invoke<EmbeddingStatus>("get_embedding_status");
+}
+
+export async function downloadEmbeddingModel(mirror?: string) {
+    return invoke<void>("download_embedding_model", { mirror: mirror ?? null });
+}
+
+export async function rebuildEmbeddings() {
+    return invoke<number>("rebuild_embeddings");
+}
+
+export async function reindexItemEmbedding(itemId: string) {
+    return invoke<void>("reindex_item_embedding", { itemId });
+}
+
 export async function sendAiChatMessage(
     sessionId: string,
     title: string,
     content: string,
     question: string,
     onEvent: (event: AiChatStreamEvent) => void,
-    options?: { model?: string; extraNotes?: AiChatExtraNote[] },
+    options?: { model?: string; extraNotes?: AiChatExtraNote[]; useRag?: boolean; itemId?: string },
 ) {
     const channel = new Channel<AiChatStreamEvent>();
     channel.onmessage = onEvent;
@@ -276,6 +322,8 @@ export async function sendAiChatMessage(
         question,
         model: options?.model ?? null,
         extraNotes: options?.extraNotes ?? [],
+        useRag: options?.useRag ?? false,
+        itemId: options?.itemId ?? null,
         onEvent: channel,
     });
 }
@@ -680,6 +728,40 @@ export async function importDataZipBytes(data: number[], options: ImportOptions)
     }});
 }
 
+// File save helpers
+export async function saveToFile(path: string, content: string) {
+    return invoke<void>("save_to_file", { path, content });
+}
+
+export async function saveBinaryFile(path: string, bytes: Uint8Array) {
+    return invoke<void>("save_binary_file", { path, bytes: Array.from(bytes) });
+}
+
+// Markdown ZIP export
+export interface MarkdownExportOptions {
+    includeFrontmatter: boolean;
+    includeAttachments: boolean;
+}
+
+export interface MarkdownExportSummary {
+    note_count: number;
+    attachment_count: number;
+}
+
+export async function exportMarkdownZip(path: string, options: MarkdownExportOptions) {
+    return invoke<MarkdownExportSummary>("export_markdown_zip", { path, options: {
+        include_frontmatter: options.includeFrontmatter,
+        include_attachments: options.includeAttachments,
+    }});
+}
+
+export async function exportMarkdownZipToDefault(options: MarkdownExportOptions) {
+    return invoke<string>("export_markdown_zip_to_default", { options: {
+        include_frontmatter: options.includeFrontmatter,
+        include_attachments: options.includeAttachments,
+    }});
+}
+
 // Auto backup
 export interface RemoteBackupConfig {
     enabled: boolean;
@@ -773,6 +855,8 @@ export async function saveSettings(settings: Record<string, string>) {
 // Sync types
 export interface SyncConfig {
     enabled: boolean;
+    /** 同步后端："http"（自建服务器）或 "webdav"（WebDAV 真同步）。 */
+    backend?: string;
     server_url: string;
     /** Token 仅由 Rust 后端保存在系统凭据库，前端不会收到真实值。 */
     access_token?: string;
@@ -786,6 +870,34 @@ export interface SyncConfig {
     sync_attachments: boolean;
     last_sync_at: string | null;
     last_snapshot_id: string | null;
+}
+
+// WebDAV 真同步配置（地址/账号存 SQLite，密码存系统凭据库）
+export interface WebdavSyncConfig {
+    endpoint: string;
+    username: string;
+    remote_dir: string;
+    password_configured: boolean;
+}
+
+export async function getWebdavSyncConfig() {
+    return invoke<WebdavSyncConfig>("get_webdav_sync_config");
+}
+
+export async function updateWebdavSyncConfig(config: WebdavSyncConfig) {
+    return invoke<WebdavSyncConfig>("update_webdav_sync_config", { config });
+}
+
+export async function saveWebdavSyncPassword(password: string) {
+    return invoke<void>("save_webdav_sync_password", { password });
+}
+
+export async function clearWebdavSyncPassword() {
+    return invoke<void>("clear_webdav_sync_password");
+}
+
+export async function testWebdavSyncConnection() {
+    return invoke<boolean>("test_webdav_sync_connection");
 }
 
 export interface SyncState {

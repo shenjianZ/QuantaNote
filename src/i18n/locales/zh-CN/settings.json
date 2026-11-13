@@ -37,7 +37,20 @@
     "apiKeyManage": "管理",
     "chatModel": "聊天默认模型",
     "chatModelDesc": "AI 对话面板使用的模型（会话可单独覆盖）",
-    "chatModelDefault": "跟随全局模型"
+    "chatModelDefault": "跟随全局模型",
+    "embeddingGroup": "全库问答",
+    "ragToggle": "启用全库检索",
+    "ragToggleDesc": "提问时自动检索全库相关笔记注入上下文，回答标注 [n] 引用（检索在本地完成，仅引用片段会发送给 AI 服务）",
+    "embeddingModel": "本地向量模型",
+    "embeddingNotDownloaded": "未下载",
+    "embeddingDownloadBtn": "下载模型（约 90MB）",
+    "embeddingDownloaded": "已就绪",
+    "embeddingIndexed": "已索引 {{count}} 篇",
+    "embeddingRebuildBtn": "重建索引",
+    "embeddingRebuildConfirm": "将为全部笔记重新生成向量索引，笔记较多时需要几分钟，确定继续？",
+    "embeddingRebuilt": "已索引 {{count}} 篇笔记",
+    "embeddingMirror": "下载镜像源（可选）",
+    "embeddingMirrorDesc": "默认从 HuggingFace 下载，国内网络可填镜像地址（如 https://hf-mirror.com）"
   },
   "appearance": {
     "description": "主题、语言、强调色与窗口行为",
@@ -211,7 +224,10 @@
     "clearSqlLog": "清空 SQL 日志",
     "syncTitle": "数据同步",
     "locale": "语言",
-    "localeDesc": "切换界面显示语言"
+    "localeDesc": "切换界面显示语言",
+    "markdownExport": "导出 Markdown",
+    "markdownExportDesc": "将全部笔记导出为 .md 文件打包为 ZIP，附件导出至 attachments/ 目录",
+    "markdownSummary": "已导出 {{count}} 篇笔记 · {{attachments}} 个附件"
   },
   "about": {
     "description": "本地优先的笔记管理工具",

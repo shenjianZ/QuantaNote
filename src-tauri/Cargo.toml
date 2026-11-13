@@ -40,6 +40,14 @@ keyring = { version = "3.6.3", default-features = false, features = ["windows-na
 zeroize = "1"
 tokio = { version = "1", features = ["time", "macros", "sync"] }
 futures-util = "0.3"
+flate2 = "1"
+# 本地 embedding 推理（纯 Rust，全平台含 Android；bge-small-zh BERT 架构）
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
+typst-as-lib = { version = "0.17.0", default-features = false, features = ["typst-kit-fonts"] }
+typst-pdf = "0.15.1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 tauri = { version = "=2.11.0", features = ["tray-icon"] }

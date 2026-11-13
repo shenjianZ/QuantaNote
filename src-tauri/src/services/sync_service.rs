@@ -2,7 +2,6 @@ use crate::db::DbState;
 use crate::error::AppError;
 use crate::models::sync::*;
 use crate::sync::state::SyncStateManager;
-use crate::sync::transport::SyncTransport;
 use sha2::{Digest, Sha256};
 
 const SYNC_CONFIG_KEY: &str = "quantanote-sync-config";
@@ -283,7 +282,7 @@ pub fn set_sync_paused(db: &DbState, paused: bool) -> Result<SyncQueueStatus, Ap
 }
 
 pub async fn run_sync_with_transport(
-    transport: &SyncTransport,
+    transport: &impl crate::sync::transport::SyncTransportApi,
     state_manager: &SyncStateManager,
     config: &SyncConfig,
     db: &DbState,
@@ -459,7 +458,7 @@ pub async fn run_sync_with_transport(
 }
 
 pub async fn sync_attachments_upload(
-    transport: &SyncTransport,
+    transport: &impl crate::sync::transport::SyncTransportApi,
     state_manager: &SyncStateManager,
     result: &mut SyncResult,
     db: &DbState,
@@ -512,7 +511,7 @@ pub async fn sync_attachments_upload(
 }
 
 pub async fn sync_attachments_download(
-    transport: &SyncTransport,
+    transport: &impl crate::sync::transport::SyncTransportApi,
     state_manager: &SyncStateManager,
     result: &mut SyncResult,
     db: &DbState,

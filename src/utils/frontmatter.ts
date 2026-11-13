@@ -5,6 +5,8 @@ export interface NoteProperties {
   priority: NotePriority;
   dueDate: string | null;
   aliases: string[];
+  /** 是否参与全库问答（RAG）检索；false 时该笔记不会进入 AI 上下文（frontmatter 键 rag: false） */
+  ragEnabled: boolean;
 }
 
 export type NotePropertyUpdates = Partial<NoteProperties>;
@@ -14,9 +16,10 @@ export const DEFAULT_NOTE_PROPERTIES: NoteProperties = {
   priority: "none",
   dueDate: null,
   aliases: [],
+  ragEnabled: true,
 };
 
-const MANAGED_KEYS = new Set(["status", "priority", "due", "due_date", "deadline", "alias", "aliases"]);
+const MANAGED_KEYS = new Set(["status", "priority", "due", "due_date", "deadline", "alias", "aliases", "rag"]);
 const FRONTMATTER_PATTERN = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/;
 const YAML_KEY_PATTERN = /^\s*([A-Za-z_][\w-]*)\s*:\s*(.*?)\s*$/;
 
@@ -85,6 +88,11 @@ function normalizeDueDate(value: string): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(cleaned) ? cleaned : null;
 }
 
+function normalizeRagEnabled(value: string): boolean {
+  const cleaned = cleanScalar(value).toLowerCase();
+  return !["false", "no", "off", "0", "private"].includes(cleaned);
+}
+
 export function parseNoteProperties(content: string): NoteProperties {
   const block = getFrontmatterBlock(content);
   if (!block) return { ...DEFAULT_NOTE_PROPERTIES, aliases: [] };
@@ -93,6 +101,7 @@ export function parseNoteProperties(content: string): NoteProperties {
   let priority = DEFAULT_NOTE_PROPERTIES.priority;
   let dueDate: string | null = null;
   let aliases: string[] = [];
+  let ragEnabled = DEFAULT_NOTE_PROPERTIES.ragEnabled;
   const lines = block.header.split(/\r?\n/);
 
   for (let index = 0; index < lines.length; index += 1) {
@@ -102,6 +111,7 @@ export function parseNoteProperties(content: string): NoteProperties {
     const value = match[2];
     if (key === "status") status = normalizeStatus(value);
     if (key === "priority") priority = normalizePriority(value);
+    if (key === "rag") ragEnabled = normalizeRagEnabled(value);
     if (["due", "due_date", "deadline"].includes(key)) dueDate = normalizeDueDate(value);
     if (key === "alias") aliases = parseAliases(value);
     if (key === "aliases") {
@@ -119,7 +129,7 @@ export function parseNoteProperties(content: string): NoteProperties {
     }
   }
 
-  return { status, priority, dueDate, aliases };
+  return { status, priority, dueDate, aliases, ragEnabled };
 }
 
 export function stripFrontmatter(content: string): string {
@@ -160,15 +170,17 @@ function quoteYaml(value: string): string {
 }
 
 function buildManagedFields(properties: NoteProperties): string[] {
-  const fields: string[] = [];
-  if (properties.status !== DEFAULT_NOTE_PROPERTIES.status) fields.push(`status: ${quoteYaml(properties.status)}`);
-  if (properties.priority !== DEFAULT_NOTE_PROPERTIES.priority) fields.push(`priority: ${properties.priority}`);
-  if (properties.dueDate) fields.push(`due: ${properties.dueDate}`);
-  if (properties.aliases.length > 0) {
-    fields.push("aliases:");
-    properties.aliases.forEach((alias) => fields.push(`  - ${quoteYaml(alias)}`));
-  }
-  return fields;
+    const fields: string[] = [];
+    if (properties.status !== DEFAULT_NOTE_PROPERTIES.status) fields.push(`status: ${quoteYaml(properties.status)}`);
+    if (properties.priority !== DEFAULT_NOTE_PROPERTIES.priority) fields.push(`priority: ${properties.priority}`);
+    if (properties.dueDate) fields.push(`due: ${properties.dueDate}`);
+    // 仅在显式排除时写入，保持"默认不写"约定
+    if (properties.ragEnabled === false) fields.push("rag: false");
+    if (properties.aliases.length > 0) {
+        fields.push("aliases:");
+        properties.aliases.forEach((alias) => fields.push(`  - ${quoteYaml(alias)}`));
+    }
+    return fields;
 }
 
 export function updateNoteProperties(content: string, updates: NotePropertyUpdates): string {
@@ -180,6 +192,7 @@ export function updateNoteProperties(content: string, updates: NotePropertyUpdat
     aliases: updates.aliases === undefined
       ? [...current.aliases]
       : Array.from(new Set(updates.aliases.map((alias) => alias.trim()).filter(Boolean))),
+    ragEnabled: updates.ragEnabled === undefined ? current.ragEnabled : updates.ragEnabled,
   };
   const block = getFrontmatterBlock(content);
   const unknownFields = block ? removeManagedFields(block.header) : [];

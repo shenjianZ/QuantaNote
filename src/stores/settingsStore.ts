@@ -21,6 +21,9 @@ import {
     getExportSizeEstimate,
     exportDataZip,
     exportDataZipToDefault,
+    exportMarkdownZip,
+    exportMarkdownZipToDefault,
+    type MarkdownExportOptions,
     importDataZip,
     importDataZipBytes,
     getAutoBackupConfig,
@@ -85,6 +88,8 @@ export interface AppSettings {
     dockPanelWidth: number;
     /** 聊天面板使用的模型；空 = 跟随全局 AI 配置 */
     aiChatModel: string;
+    /** AI 问答全库检索（RAG）：开启后提问自动检索相关笔记注入上下文并标注引用 */
+    aiRagEnabled: boolean;
     accentColor: string;
     customAccentColors: CustomColor[];
     minimizeToTray: boolean;
@@ -117,6 +122,7 @@ const DEFAULTS: AppSettings = {
     editorSidebarTab: "outline",
     dockPanelWidth: DOCK_PANEL_WIDTH_DEFAULT,
     aiChatModel: "",
+    aiRagEnabled: false,
     accentColor: "#386c5f",
     customAccentColors: [],
     minimizeToTray: true,
@@ -166,6 +172,7 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
         aiChatModel: typeof settings.aiChatModel === "string"
             ? settings.aiChatModel.trim().slice(0, 200)
             : DEFAULTS.aiChatModel,
+        aiRagEnabled: typeof settings.aiRagEnabled === "boolean" ? settings.aiRagEnabled : DEFAULTS.aiRagEnabled,
         accentColor: settings.accentColor,
         customAccentColors: Array.isArray(settings.customAccentColors)
             ? settings.customAccentColors
@@ -386,6 +393,7 @@ interface SettingsState {
     optimizeDb: () => Promise<void>;
     fetchExportSizeEstimate: () => Promise<void>;
     exportDataWithOptions: (options: ExportOptions) => Promise<void>;
+    exportMarkdownZipWithOptions: (options: MarkdownExportOptions) => Promise<void>;
     importDataWithOptions: (options: ImportOptions) => Promise<void>;
     fetchAutoBackupConfig: () => Promise<void>;
     updateAutoBackupConfig: (config: AutoBackupConfig) => Promise<void>;
@@ -694,6 +702,39 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
                 useToastStore
                     .getState()
                     .addToast("success", i18n.t("common:toast.exportSuccess"));
+            }
+        } catch {
+            useToastStore.getState().addToast("error", i18n.t("common:toast.exportFailed"));
+        }
+    },
+
+    exportMarkdownZipWithOptions: async (options: MarkdownExportOptions) => {
+        try {
+            if (isMobile()) {
+                const path = await exportMarkdownZipToDefault(options);
+                useToastStore
+                    .getState()
+                    .addToast("success", i18n.t("common:toast.exportSuccess"));
+                useToastStore.getState().addToast("info", path);
+                return;
+            }
+
+            const path = await save({
+                defaultPath: "quantanote-markdown.zip",
+                filters: [{ name: "ZIP", extensions: ["zip"] }],
+            });
+            if (path) {
+                const summary = await exportMarkdownZip(path, options);
+                useToastStore
+                    .getState()
+                    .addToast("success", i18n.t("common:toast.exportSuccess"));
+                useToastStore.getState().addToast(
+                    "info",
+                    i18n.t("settings:data.markdownSummary", {
+                        count: summary.note_count,
+                        attachments: summary.attachment_count,
+                    }),
+                );
             }
         } catch {
             useToastStore.getState().addToast("error", i18n.t("common:toast.exportFailed"));

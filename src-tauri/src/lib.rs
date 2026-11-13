@@ -9,8 +9,8 @@ mod sync;
 mod utils;
 
 use commands::{
-    ai, attachment, auto_backup, clipboard, data_io, diagnostics, item, note_link, search,
-    settings, tag, template, user, version,
+    ai, attachment, auto_backup, clipboard, data_io, diagnostics, embedding, item, note_link,
+    search, settings, tag, template, user, version,
 };
 use db::DbState;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -297,12 +297,16 @@ pub fn run() {
             data_io::export_data,
             data_io::import_data,
             data_io::save_to_file,
+            data_io::save_binary_file,
             data_io::read_from_file,
             data_io::get_export_size_estimate,
             data_io::export_data_zip,
             data_io::export_data_zip_to_default,
             data_io::import_data_zip,
             data_io::import_data_zip_bytes,
+            data_io::export_markdown_zip,
+            data_io::export_markdown_zip_to_default,
+            data_io::export_note_pdf,
             diagnostics::get_sql_log_config,
             diagnostics::update_sql_log_config,
             diagnostics::clear_sql_log,
@@ -356,6 +360,10 @@ pub fn run() {
             ai::update_ai_chat_session,
             ai::delete_ai_chat_session,
             ai::delete_ai_chat_message,
+            embedding::get_embedding_status,
+            embedding::download_embedding_model,
+            embedding::rebuild_embeddings,
+            embedding::reindex_item_embedding,
             commands::sync::get_sync_config,
             commands::sync::save_sync_config_cmd,
             commands::sync::get_sync_state,
@@ -376,6 +384,11 @@ pub fn run() {
             commands::sync::resolve_sync_conflicts,
             commands::sync::cancel_sync_conflicts,
             commands::sync::send_verify_code,
+            commands::sync::get_webdav_sync_config,
+            commands::sync::update_webdav_sync_config,
+            commands::sync::save_webdav_sync_password,
+            commands::sync::clear_webdav_sync_password,
+            commands::sync::test_webdav_sync_connection,
             user::get_user_profile,
             user::update_user_profile,
             user::change_password,

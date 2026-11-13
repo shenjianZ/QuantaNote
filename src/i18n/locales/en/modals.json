@@ -30,9 +30,9 @@
     "deleteAttachment": "Delete Attachment",
     "preview": "Preview",
     "loading": "Loading...",
-      "selectFile": "Select Attachment",
-      "insertImage": "Insert image",
-      "insertLink": "Insert attachment link",
+    "selectFile": "Select Attachment",
+    "insertImage": "Insert image",
+    "insertLink": "Insert attachment link",
     "categories": {
       "image": "Image",
       "audio": "Audio",
@@ -55,7 +55,13 @@
     "versionsDesc": "Version history of notes",
     "estimatedSize": "Estimated size: ",
     "compressedHint": "(Smaller after ZIP compression)",
-    "exportBtn": "Export ZIP"
+    "exportBtn": "Export ZIP",
+    "mdTitle": "Export as Markdown",
+    "mdDesc": "All notes will be packed into a ZIP of .md files",
+    "mdIncludeFrontmatter": "Include frontmatter properties",
+    "mdIncludeFrontmatterDesc": "Keep status/priority properties and qn-type markers",
+    "mdIncludeAttachments": "Include attachment files",
+    "mdIncludeAttachmentsDesc": "Export attachments under attachments/ and rewrite references"
   },
   "import": {
     "title": "Import Data",

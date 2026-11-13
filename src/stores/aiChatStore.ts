@@ -13,6 +13,7 @@ import {
   updateAiChatSession,
   type AiChatExtraNote,
   type AiChatMessage,
+  type AiChatRetrievedNote,
   type AiChatSession,
   type AiChatStreamEvent,
 } from "../services/tauriCommands";
@@ -43,6 +44,8 @@ interface AiChatState {
   streamingDraft: string;
   /** 用户主动停止接收后，UI 停止追加但保留已收内容 */
   stopped: boolean;
+  /** 本次回答的全库检索命中（Retrieved 事件，发送新问题时清空） */
+  retrievedNotes: AiChatRetrievedNote[];
   error: string | null;
   load: (itemId: string) => Promise<void>;
   switchSession: (sessionId: string) => Promise<void>;
@@ -50,7 +53,7 @@ interface AiChatState {
   renameSession: (sessionId: string, title: string) => Promise<void>;
   updateSessionConfig: (sessionId: string, updates: { model?: string; systemPrompt?: string; temperature?: number | null }) => Promise<void>;
   removeSession: (sessionId: string) => Promise<void>;
-  send: (title: string, content: string, question: string, model: string) => Promise<void>;
+  send: (title: string, content: string, question: string, model: string, rag?: { useRag: boolean; itemId?: string }) => Promise<void>;
   regenerate: (title: string, content: string, model: string) => Promise<void>;
   removeMessage: (messageId: string) => Promise<void>;
   stop: () => void;
@@ -90,6 +93,8 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
         streamingDraft: "",
         stopped: false,
       }));
+    } else if (event.type === "retrieved") {
+      set({ retrievedNotes: event.notes });
     } else if (event.type === "chunk") {
       set((state) => (state.stopped ? state : { streamingDraft: state.streamingDraft + event.delta }));
     } else if (event.type === "done") {
@@ -115,6 +120,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
     generating: false,
     streamingDraft: "",
     stopped: false,
+    retrievedNotes: [],
     error: null,
 
     load: async (itemId) => {
@@ -230,16 +236,18 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
       }
     },
 
-    send: async (title, content, question, model) => {
+    send: async (title, content, question, model, rag) => {
       const sessionId = get().sessionId;
       if (!sessionId || get().generating) return;
       const epoch = ++streamEpoch;
       const noteRefs = get().noteRefs;
-      set({ generating: true, error: null, streamingDraft: "", stopped: false });
+      set({ generating: true, error: null, streamingDraft: "", stopped: false, retrievedNotes: [] });
       try {
         await sendAiChatMessage(sessionId, title, content, question, (event) => handleStreamEvent(event, epoch), {
           model: model || undefined,
           extraNotes: toExtraNotes(noteRefs),
+          useRag: rag?.useRag ?? false,
+          itemId: rag?.itemId,
         });
         if (epoch === streamEpoch) {
           set({ generating: false });

@@ -30,6 +30,7 @@ import { copyTextToSystemClipboard } from "../../utils/clipboard";
 import {
   getAiModels,
   searchItems,
+  type AiChatMessageRef,
   type SearchResultDto,
 } from "../../services/tauriCommands";
 
@@ -38,6 +39,19 @@ interface AiChatPanelProps {
   title: string;
   content: string;
   onOpenNote?: (noteId: string) => void;
+}
+
+/** 解析 assistant 消息 refs 列（JSON 数组字符串；历史消息可能没有该字段） */
+function parseMessageRefs(refs: string | undefined): AiChatMessageRef[] {
+  if (!refs) return [];
+  try {
+    const parsed = JSON.parse(refs);
+    return Array.isArray(parsed)
+      ? parsed.filter((item) => item && typeof item.index === "number" && typeof item.title === "string")
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 function getRelatedQueries(title: string, content: string): string[] {
@@ -87,6 +101,7 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
   const summary = useAiChatStore((s) => s.summary);
   const summarizedUntil = useAiChatStore((s) => s.summarizedUntil);
   const noteRefs = useAiChatStore((s) => s.noteRefs);
+  const retrievedNotes = useAiChatStore((s) => s.retrievedNotes);
   const load = useAiChatStore((s) => s.load);
   const switchSession = useAiChatStore((s) => s.switchSession);
   const createSession = useAiChatStore((s) => s.createSession);
@@ -103,6 +118,7 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
   const removeNoteRef = useAiChatStore((s) => s.removeNoteRef);
 
   const chatModel = useSettingsStore((s) => s.settings.aiChatModel);
+  const aiRagEnabled = useSettingsStore((s) => s.settings.aiRagEnabled);
   const updateSetting = useSettingsStore((s) => s.updateSetting);
 
   const [input, setInput] = useState("");
@@ -192,7 +208,10 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
     if (!question || generating || !canChat) return;
     setInput("");
     setStickToBottom(true);
-    void send(title, content, question, chatModel);
+    const rag = aiRagEnabled
+      ? { useRag: true, itemId: itemId || undefined }
+      : undefined;
+    void send(title, content, question, chatModel, rag);
   }
 
   function handleInputKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -554,6 +573,22 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
                 <div className="rounded-2xl rounded-bl-md px-0.5 py-1 text-sm">
                   <MarkdownRenderer content={message.content} theme={markdownTheme} compact />
                 </div>
+                {parseMessageRefs(message.refs).length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-1" data-testid="doc-ai-chat-message-refs">
+                    {parseMessageRefs(message.refs).map((ref) => (
+                      <button
+                        key={`${ref.index}-${ref.noteId}`}
+                        type="button"
+                        className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-[var(--field)] px-2 py-0.5 text-[10px] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
+                        title={ref.title}
+                        onClick={() => ref.noteId && onOpenNote?.(ref.noteId)}
+                      >
+                        <span className="font-medium">[{ref.index}]</span>
+                        <span className="truncate">{ref.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="mt-1 flex justify-start gap-1 opacity-0 transition-opacity group-hover/message:opacity-100">
                   <button
                     className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
@@ -590,6 +625,28 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
               </div>
             )
           ))}
+
+          {retrievedNotes.length > 0 && (
+            <div className="flex flex-col gap-1" data-testid="doc-ai-chat-retrieved">
+              <p className="px-0.5 text-[10px] text-[var(--muted)]">
+                {t("document:chat.retrievedBanner", { count: retrievedNotes.length })}
+              </p>
+              <div className="flex flex-wrap gap-1">
+                {retrievedNotes.map((note) => (
+                  <button
+                    key={note.noteId}
+                    type="button"
+                    className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-[var(--field)] px-2 py-0.5 text-[10px] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
+                    title={note.snippet || note.title}
+                    onClick={() => onOpenNote?.(note.noteId)}
+                  >
+                    <span className="font-medium">[{note.refIndex}]</span>
+                    <span className="truncate">{note.title}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {(generating || streamingDraft) && (
             <div data-testid="doc-ai-chat-streaming">
@@ -653,6 +710,20 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
             >
               {compressing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Layers className="h-3.5 w-3.5" />}
               {t("document:chat.compress")}
+            </button>
+            <button
+              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-[var(--hover)] ${aiRagEnabled ? "text-[var(--accent)]" : "text-[var(--text)]"}`}
+              type="button"
+              data-testid="doc-ai-chat-rag-toggle"
+              role="switch"
+              aria-checked={aiRagEnabled}
+              onClick={() => updateSetting("aiRagEnabled", !aiRagEnabled)}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {t("document:chat.ragToggle")}
+              <span className={`ml-auto text-[10px] ${aiRagEnabled ? "text-[var(--accent)]" : "text-[var(--muted)]"}`}>
+                {aiRagEnabled ? t("document:chat.ragOn") : t("document:chat.ragOff")}
+              </span>
             </button>
             <button
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-[var(--text)] hover:bg-[var(--hover)] disabled:opacity-50"

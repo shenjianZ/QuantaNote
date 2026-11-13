@@ -137,6 +137,7 @@ CREATE TABLE IF NOT EXISTS ai_chat_messages (
     session_id TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL,
     content TEXT NOT NULL,
+    refs TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
@@ -161,10 +162,24 @@ CREATE TABLE IF NOT EXISTS ai_chat_summaries (
 CREATE INDEX IF NOT EXISTS idx_ai_chat_messages_item
     ON ai_chat_messages(item_id, created_at);
 
+CREATE TABLE IF NOT EXISTS item_embeddings (
+    id TEXT PRIMARY KEY,
+    item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL,
+    embedding BLOB NOT NULL,
+    chunk_text TEXT NOT NULL DEFAULT '',
+    model_id TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(item_id, chunk_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_item_embeddings_item
+    ON item_embeddings(item_id);
+
 INSERT OR IGNORE INTO schema_version (version) VALUES (1);
 ";
 
-const SCHEMA_VERSION: i64 = 15;
+const SCHEMA_VERSION: i64 = 16;
 
 impl DbState {
     pub fn open(db_path: &str) -> Result<Self, AppError> {
@@ -495,6 +510,45 @@ impl DbState {
             }
             conn.execute(
                 "INSERT OR IGNORE INTO schema_version (version) VALUES (15)",
+                [],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        }
+
+        if current_version < 16 {
+            // v16: 本地向量检索（item_embeddings 表 + ai_chat_messages.refs 引用列）
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS item_embeddings (
+                    id TEXT PRIMARY KEY,
+                    item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+                    chunk_index INTEGER NOT NULL,
+                    embedding BLOB NOT NULL,
+                    chunk_text TEXT NOT NULL DEFAULT '',
+                    model_id TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(item_id, chunk_index)
+                );
+                CREATE INDEX IF NOT EXISTS idx_item_embeddings_item ON item_embeddings(item_id);",
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+            let refs_exists = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('ai_chat_messages') WHERE name = 'refs'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?
+                > 0;
+            if !refs_exists {
+                conn.execute_batch(
+                    "ALTER TABLE ai_chat_messages ADD COLUMN refs TEXT NOT NULL DEFAULT ''",
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            }
+
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_version (version) VALUES (16)",
                 [],
             )
             .map_err(|e| AppError::Database(e.to_string()))?;

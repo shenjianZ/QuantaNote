@@ -94,7 +94,7 @@ fn attachment_issue(record: &AttachmentRecord, reason: String) -> StorageIssue {
     }
 }
 
-fn decode_percent_component(value: &str) -> String {
+pub(crate) fn decode_percent_component(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -123,7 +123,7 @@ fn hex_value(value: u8) -> Option<u8> {
     }
 }
 
-fn collect_attachment_references(content: &str) -> Vec<String> {
+pub(crate) fn collect_attachment_references(content: &str) -> Vec<String> {
     let lower = content.to_ascii_lowercase();
     let mut references = Vec::new();
     let mut cursor = 0;

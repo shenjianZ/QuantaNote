@@ -14,6 +14,10 @@ services:
         environment:
             ENV: ${ENV:-production}
 
+            # 单容器自托管：无 Redis 依赖，token/验证码存进程内存
+            # （服务重启后所有设备需重新登录）
+            QN_REDIS_MODE: ${QN_REDIS_MODE:-memory}
+
             SERVER__HOST: "0.0.0.0"
             SERVER__PORT: ${SERVER__PORT:-3000}
 

@@ -79,5 +79,22 @@
     "versions": "版本",
     "attachments": "附件"
   },
-  "sessionExpired": "登录已过期，请重新登录"
+  "sessionExpired": "登录已过期，请重新登录",
+  "backend": "同步方式",
+  "backendHttp": "自建服务器",
+  "backendWebdav": "WebDAV",
+  "backendDesc": "WebDAV 模式使用坚果云/NextCloud 等 WebDAV 网盘存储同步数据，无需自建服务端",
+  "webdavEndpoint": "WebDAV 地址",
+  "webdavEndpointPlaceholder": "https://dav.jianguoyun.com/dav/",
+  "webdavUsername": "用户名（账号或邮箱）",
+  "webdavPassword": "应用密码",
+  "webdavPasswordConfigured": "已配置，留空表示不修改",
+  "webdavRemoteDir": "远端目录",
+  "webdavSaveBtn": "保存配置",
+  "webdavTestBtn": "测试连接",
+  "webdavTestSuccess": "WebDAV 连接成功",
+  "webdavTestFailed": "WebDAV 连接失败",
+  "webdavSaved": "WebDAV 配置已保存",
+  "webdavClearPassword": "清除密码",
+  "webdavPasswordCleared": "WebDAV 密码已清除"
 }

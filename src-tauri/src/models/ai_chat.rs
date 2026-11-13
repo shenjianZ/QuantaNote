@@ -11,6 +11,9 @@ pub struct AiChatMessageDto {
     pub session_id: String,
     pub role: String,
     pub content: String,
+    /// 回答引用的笔记清单（JSON 数组字符串：[{index, noteId, title}]），空串表示无引用。
+    #[serde(default)]
+    pub refs: String,
     pub created_at: String,
 }
 

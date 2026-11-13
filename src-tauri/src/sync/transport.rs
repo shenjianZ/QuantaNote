@@ -64,7 +64,7 @@ pub struct PullResult {
 }
 
 /// 远程附件元信息
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct RemoteAttachmentInfo {
     pub attachment_id: String,
     pub file_hash: String,
@@ -1115,5 +1115,255 @@ impl SyncTransport {
         let builder = self.client.put(url).body(data);
         let resp = self.send_auth_with_refresh(builder).await?;
         self.handle_response(resp).await
+    }
+}
+
+/// 同步传输层抽象：run_sync 编排只依赖这些原语，
+/// HTTP 官方服务器与 WebDAV 哑存储两种后端各自实现。
+/// 认证/账号类方法（登录、设备管理等）不在此列，仅 HTTP 后端支持。
+pub trait SyncTransportApi: Send + Sync {
+    async fn test_connection(&self) -> Result<bool, AppError>;
+    async fn get_latest_snapshot(&self) -> Result<Option<SnapshotInfo>, AppError>;
+    async fn get_snapshot_records(
+        &self,
+        snapshot_id: &str,
+    ) -> Result<Vec<RecordMetaInfo>, AppError>;
+    async fn push_records(&self, records: Vec<SyncRecordPayload>) -> Result<PushResult, AppError>;
+    async fn pull_records(&self, since_snapshot_id: Option<&str>) -> Result<PullResult, AppError>;
+    async fn diff_attachments(&self, hashes: Vec<String>)
+        -> Result<AttachmentDiffResult, AppError>;
+    async fn upload_attachment_resumable(
+        &self,
+        attachment_id: &str,
+        item_id: &str,
+        filename: &str,
+        mime_type: &str,
+        file_hash: &str,
+        snapshot_id: &str,
+        data: Vec<u8>,
+    ) -> Result<String, AppError>;
+    /// 整文件下载（主链路走分段下载，测试与工具场景使用整文件接口）。
+    #[allow(dead_code)]
+    async fn download_attachment(&self, attachment_id: &str) -> Result<Vec<u8>, AppError>;
+    async fn download_attachment_range(
+        &self,
+        attachment_id: &str,
+        start: u64,
+        end: u64,
+    ) -> Result<AttachmentDownloadRange, AppError>;
+    async fn commit_sync(
+        &self,
+        pushed_records: Vec<PushedRecord>,
+        attachments: Vec<serde_json::Value>,
+        attachments_complete: bool,
+    ) -> Result<CommitResult, AppError>;
+    /// 返回刷新后的 (access_token, refresh_token)；WebDAV 后端返回空串。
+    async fn get_tokens(&self) -> (String, String);
+}
+
+impl SyncTransportApi for SyncTransport {
+    async fn test_connection(&self) -> Result<bool, AppError> {
+        SyncTransport::test_connection(self).await
+    }
+    async fn get_latest_snapshot(&self) -> Result<Option<SnapshotInfo>, AppError> {
+        SyncTransport::get_latest_snapshot(self).await
+    }
+    async fn get_snapshot_records(
+        &self,
+        snapshot_id: &str,
+    ) -> Result<Vec<RecordMetaInfo>, AppError> {
+        SyncTransport::get_snapshot_records(self, snapshot_id).await
+    }
+    async fn push_records(&self, records: Vec<SyncRecordPayload>) -> Result<PushResult, AppError> {
+        SyncTransport::push_records(self, records).await
+    }
+    async fn pull_records(&self, since_snapshot_id: Option<&str>) -> Result<PullResult, AppError> {
+        SyncTransport::pull_records(self, since_snapshot_id).await
+    }
+    async fn diff_attachments(
+        &self,
+        hashes: Vec<String>,
+    ) -> Result<AttachmentDiffResult, AppError> {
+        SyncTransport::diff_attachments(self, hashes).await
+    }
+    async fn upload_attachment_resumable(
+        &self,
+        attachment_id: &str,
+        item_id: &str,
+        filename: &str,
+        mime_type: &str,
+        file_hash: &str,
+        snapshot_id: &str,
+        data: Vec<u8>,
+    ) -> Result<String, AppError> {
+        SyncTransport::upload_attachment_resumable(
+            self,
+            attachment_id,
+            item_id,
+            filename,
+            mime_type,
+            file_hash,
+            snapshot_id,
+            data,
+        )
+        .await
+    }
+    async fn download_attachment(&self, attachment_id: &str) -> Result<Vec<u8>, AppError> {
+        SyncTransport::download_attachment(self, attachment_id).await
+    }
+    async fn download_attachment_range(
+        &self,
+        attachment_id: &str,
+        start: u64,
+        end: u64,
+    ) -> Result<AttachmentDownloadRange, AppError> {
+        SyncTransport::download_attachment_range(self, attachment_id, start, end).await
+    }
+    async fn commit_sync(
+        &self,
+        pushed_records: Vec<PushedRecord>,
+        attachments: Vec<serde_json::Value>,
+        attachments_complete: bool,
+    ) -> Result<CommitResult, AppError> {
+        SyncTransport::commit_sync(self, pushed_records, attachments, attachments_complete).await
+    }
+    async fn get_tokens(&self) -> (String, String) {
+        SyncTransport::get_tokens(self).await
+    }
+}
+
+/// 按 SyncConfig.backend 构造的统一传输层句柄。
+pub enum AnySyncTransport {
+    Http(SyncTransport),
+    WebDav(
+        crate::sync::webdav_transport::WebDavSyncTransport<
+            crate::sync::webdav_transport::HttpWebDavStore,
+        >,
+    ),
+}
+
+impl SyncTransportApi for AnySyncTransport {
+    async fn test_connection(&self) -> Result<bool, AppError> {
+        match self {
+            AnySyncTransport::Http(t) => t.test_connection().await,
+            AnySyncTransport::WebDav(t) => t.test_connection().await,
+        }
+    }
+    async fn get_latest_snapshot(&self) -> Result<Option<SnapshotInfo>, AppError> {
+        match self {
+            AnySyncTransport::Http(t) => t.get_latest_snapshot().await,
+            AnySyncTransport::WebDav(t) => t.get_latest_snapshot().await,
+        }
+    }
+    async fn get_snapshot_records(
+        &self,
+        snapshot_id: &str,
+    ) -> Result<Vec<RecordMetaInfo>, AppError> {
+        match self {
+            AnySyncTransport::Http(t) => t.get_snapshot_records(snapshot_id).await,
+            AnySyncTransport::WebDav(t) => t.get_snapshot_records(snapshot_id).await,
+        }
+    }
+    async fn push_records(&self, records: Vec<SyncRecordPayload>) -> Result<PushResult, AppError> {
+        match self {
+            AnySyncTransport::Http(t) => t.push_records(records).await,
+            AnySyncTransport::WebDav(t) => t.push_records(records).await,
+        }
+    }
+    async fn pull_records(&self, since_snapshot_id: Option<&str>) -> Result<PullResult, AppError> {
+        match self {
+            AnySyncTransport::Http(t) => t.pull_records(since_snapshot_id).await,
+            AnySyncTransport::WebDav(t) => t.pull_records(since_snapshot_id).await,
+        }
+    }
+    async fn diff_attachments(
+        &self,
+        hashes: Vec<String>,
+    ) -> Result<AttachmentDiffResult, AppError> {
+        match self {
+            AnySyncTransport::Http(t) => t.diff_attachments(hashes).await,
+            AnySyncTransport::WebDav(t) => t.diff_attachments(hashes).await,
+        }
+    }
+    async fn upload_attachment_resumable(
+        &self,
+        attachment_id: &str,
+        item_id: &str,
+        filename: &str,
+        mime_type: &str,
+        file_hash: &str,
+        snapshot_id: &str,
+        data: Vec<u8>,
+    ) -> Result<String, AppError> {
+        match self {
+            AnySyncTransport::Http(t) => {
+                t.upload_attachment_resumable(
+                    attachment_id,
+                    item_id,
+                    filename,
+                    mime_type,
+                    file_hash,
+                    snapshot_id,
+                    data,
+                )
+                .await
+            }
+            AnySyncTransport::WebDav(t) => {
+                t.upload_attachment_resumable(
+                    attachment_id,
+                    item_id,
+                    filename,
+                    mime_type,
+                    file_hash,
+                    snapshot_id,
+                    data,
+                )
+                .await
+            }
+        }
+    }
+    async fn download_attachment(&self, attachment_id: &str) -> Result<Vec<u8>, AppError> {
+        match self {
+            AnySyncTransport::Http(t) => t.download_attachment(attachment_id).await,
+            AnySyncTransport::WebDav(t) => t.download_attachment(attachment_id).await,
+        }
+    }
+    async fn download_attachment_range(
+        &self,
+        attachment_id: &str,
+        start: u64,
+        end: u64,
+    ) -> Result<AttachmentDownloadRange, AppError> {
+        match self {
+            AnySyncTransport::Http(t) => {
+                t.download_attachment_range(attachment_id, start, end).await
+            }
+            AnySyncTransport::WebDav(t) => {
+                t.download_attachment_range(attachment_id, start, end).await
+            }
+        }
+    }
+    async fn commit_sync(
+        &self,
+        pushed_records: Vec<PushedRecord>,
+        attachments: Vec<serde_json::Value>,
+        attachments_complete: bool,
+    ) -> Result<CommitResult, AppError> {
+        match self {
+            AnySyncTransport::Http(t) => {
+                t.commit_sync(pushed_records, attachments, attachments_complete)
+                    .await
+            }
+            AnySyncTransport::WebDav(t) => {
+                t.commit_sync(pushed_records, attachments, attachments_complete)
+                    .await
+            }
+        }
+    }
+    async fn get_tokens(&self) -> (String, String) {
+        match self {
+            AnySyncTransport::Http(t) => t.get_tokens().await,
+            AnySyncTransport::WebDav(t) => t.get_tokens().await,
+        }
     }
 }

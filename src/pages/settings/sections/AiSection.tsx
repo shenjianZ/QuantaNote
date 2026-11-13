@@ -6,6 +6,7 @@ import { DEFAULT_AI_CONFIG, useAiStore } from "../../../stores/aiStore";
 import type { AiConfig } from "../../../services/tauriCommands";
 import { ModelManagerModal } from "../dialogs/ModelManagerModal";
 import { ApiKeyModal } from "../dialogs/ApiKeyModal";
+import { EmbeddingSettingsGroup } from "./EmbeddingSettingsGroup";
 import { SettingsBadge, SettingsGroup, SettingsHeader, SettingsRow, SettingsToggle, SecondaryButton, inputClass } from "../ui";
 
 export function AiSection() {
@@ -118,6 +119,8 @@ export function AiSection() {
                     </>
                 )}
             </SettingsGroup>
+
+            <EmbeddingSettingsGroup />
 
             <ModelManagerModal
                 open={modelManagerOpen}

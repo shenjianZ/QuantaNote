@@ -54,12 +54,16 @@ pub async fn answer_ai_question(
 // 多轮会话聊天
 // ---------------------------------------------------------------------------
 
-/// 聊天流事件：用户消息已入库 / 回答增量 / 回答完成 / 早期对话已压缩。
+/// 聊天流事件：用户消息已入库 / 检索命中 / 回答增量 / 回答完成 / 早期对话已压缩。
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChatStreamEvent {
     UserMessage {
         message: AiChatMessageDto,
+    },
+    /// 全库检索命中（先于回答增量推送，前端展示引用预览）
+    Retrieved {
+        notes: Vec<crate::services::retrieval_service::RetrievedNote>,
     },
     Chunk {
         delta: String,
@@ -73,12 +77,16 @@ pub enum ChatStreamEvent {
     },
 }
 
-/// 聊天引用的附加笔记（加号菜单“引用其他笔记”）。
+/// 聊天引用的附加笔记（加号菜单"引用其他笔记"，或全库检索命中的引用）。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtraNoteArg {
     pub title: String,
     pub content: String,
+    #[serde(default)]
+    pub ref_index: Option<usize>,
+    #[serde(default)]
+    pub note_id: Option<String>,
 }
 
 const AUTO_COMPRESS_THRESHOLD_CHARS: usize = 12_000;
@@ -194,6 +202,8 @@ async fn stream_reply(
         .map(|note| ai_service::ExtraNote {
             title: note.title.clone(),
             content: note.content.clone(),
+            ref_index: note.ref_index,
+            note_id: note.note_id.clone(),
         })
         .collect();
 
@@ -214,8 +224,31 @@ async fn stream_reply(
     )
     .await?;
 
-    let assistant_message =
-        ai_chat_repository::insert_message(db, session_id, CHAT_ROLE_ASSISTANT, &answer)?;
+    // 回答引用清单（仅全库检索命中的笔记带 refIndex 与 noteId）
+    let cited: Vec<serde_json::Value> = extra_notes
+        .iter()
+        .filter(|note| note.ref_index.is_some())
+        .map(|note| {
+            serde_json::json!({
+                "index": note.ref_index,
+                "noteId": note.note_id.clone().unwrap_or_default(),
+                "title": note.title,
+            })
+        })
+        .collect();
+    let refs_json = if cited.is_empty() {
+        String::new()
+    } else {
+        serde_json::to_string(&cited).unwrap_or_default()
+    };
+
+    let assistant_message = ai_chat_repository::insert_message(
+        db,
+        session_id,
+        CHAT_ROLE_ASSISTANT,
+        &answer,
+        &refs_json,
+    )?;
     let _ = on_event.send(ChatStreamEvent::Done {
         message: assistant_message,
     });
@@ -326,6 +359,8 @@ pub async fn send_ai_chat_message(
     question: String,
     model: Option<String>,
     extra_notes: Option<Vec<ExtraNoteArg>>,
+    use_rag: Option<bool>,
+    item_id: Option<String>,
     on_event: Channel<ChatStreamEvent>,
 ) -> Result<(), AppError> {
     let question = question.trim().to_string();
@@ -334,7 +369,7 @@ pub async fn send_ai_chat_message(
     }
 
     let user_message =
-        ai_chat_repository::insert_message(&db, &session_id, CHAT_ROLE_USER, &question)?;
+        ai_chat_repository::insert_message(&db, &session_id, CHAT_ROLE_USER, &question, "")?;
     let _ = on_event.send(ChatStreamEvent::UserMessage {
         message: user_message,
     });
@@ -350,8 +385,38 @@ pub async fn send_ai_chat_message(
             }
         };
 
+    // 全库检索（向量+关键词混合）：命中笔记先推送预览事件，再并入引用注入
+    let mut extra_notes = extra_notes.unwrap_or_default();
+    if use_rag.unwrap_or(false) {
+        match tokio::task::block_in_place(|| {
+            crate::services::retrieval_service::retrieve(
+                &db,
+                &question,
+                item_id.as_deref().or(Some("")),
+                5,
+            )
+        }) {
+            Ok(retrieved) if !retrieved.is_empty() => {
+                let _ = on_event.send(ChatStreamEvent::Retrieved {
+                    notes: retrieved.clone(),
+                });
+                for note in retrieved {
+                    extra_notes.push(ExtraNoteArg {
+                        title: note.title,
+                        content: note.snippet,
+                        ref_index: Some(note.ref_index),
+                        note_id: Some(note.note_id),
+                    });
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                log::warn!("全库检索失败（已降级为仅当前笔记上下文）: {}", error);
+            }
+        }
+    }
+
     let history = load_history(&db, &session_id, &summarized_until)?;
-    let extra_notes = extra_notes.unwrap_or_default();
     stream_reply(
         &db,
         &session_id,
