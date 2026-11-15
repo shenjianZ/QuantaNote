@@ -29,6 +29,7 @@ class DocumentEditorPage {
   get propertyPriority() { return "[data-testid='doc-property-priority']"; }
   get propertyDueDate() { return "[data-testid='doc-property-due-date']"; }
   get propertyAliases() { return "[data-testid='doc-property-aliases']"; }
+  get propertyRag() { return "[data-testid='doc-property-rag']"; }
   get versionToggle() { return "[data-testid='doc-version-toggle']"; }
   get versionPanel() { return "[data-testid='version-panel']"; }
 

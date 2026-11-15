@@ -6,7 +6,6 @@ import { getDbPath, saveBinaryFile, saveToFile } from "../services/tauriCommands
 import type { MarkdownAttachment } from "./markdownAttachments";
 import { useToastStore } from "../stores/toastStore";
 import { isMobile } from "./platform";
-import { stripFrontmatter } from "./frontmatter";
 import { buildNoteHtmlDocument } from "./exportHtml";
 
 /** 与 Rust 端 sanitize_markdown_filename 对齐：ASCII 白名单 + 非 ASCII 保留 + Windows 非法字符过滤。 */
@@ -34,13 +33,18 @@ interface ExportContext {
   lang?: "zh_CN" | "en_US";
 }
 
-function toast(kind: "success" | "error", path?: string) {
+function toast(kind: "success" | "error", path?: string, error?: unknown) {
   const store = useToastStore.getState();
   if (kind === "success") {
     store.addToast("success", i18n.t("common:toast.exportSuccess"));
     if (path) store.addToast("info", path);
   } else {
-    store.addToast("error", i18n.t("common:toast.exportFailed"));
+    // 透传后端具体失败原因（路径无效/磁盘错误/排版失败等），避免笼统的"导出失败"
+    const reason = error === undefined ? "" : String(error).replace(/^Error:?\s*/i, "").trim();
+    store.addToast(
+      "error",
+      reason ? `${i18n.t("common:toast.exportFailed")}: ${reason}` : i18n.t("common:toast.exportFailed"),
+    );
   }
 }
 
@@ -55,29 +59,34 @@ async function mobileExportPath(filename: string): Promise<string | null> {
   }
 }
 
-export async function exportNoteAsMarkdown(options: ExportContext & { includeFrontmatter?: boolean }): Promise<boolean> {
-  const { title, content, includeFrontmatter = true } = options;
-  const body = includeFrontmatter ? content : stripFrontmatter(content);
+/** 单篇笔记导出 Markdown：Rust 端负责附件复制到 <md 同名>_assets/ 并重写引用。 */
+export async function exportNoteAsMarkdown(
+  options: ExportContext & { includeFrontmatter?: boolean; itemId: string },
+): Promise<boolean> {
+  const { title, itemId, includeFrontmatter = true } = options;
   const filename = `${sanitizeExportFilename(title)}.md`;
   try {
-    if (isMobile()) {
-      const path = await mobileExportPath(filename);
-      if (!path) throw new Error("no export dir");
-      await saveToFile(path, body);
-      toast("success", path);
-      return true;
-    }
-    const path = await save({
-      defaultPath: filename,
-      filters: [{ name: "Markdown", extensions: ["md"] }],
-    });
+    const path = isMobile()
+      ? await mobileExportPath(filename)
+      : await save({
+          defaultPath: filename,
+          filters: [{ name: "Markdown", extensions: ["md"] }],
+        });
     if (!path) return false;
-    await saveToFile(path, body);
-    toast("success");
+    const summary = await invoke<{ noteCount: number; attachmentCount: number }>(
+      "export_note_markdown",
+      { itemId, path, includeFrontmatter },
+    );
+    if (summary.attachmentCount > 0) {
+      useToastStore
+        .getState()
+        .addToast("info", i18n.t("document:export.mdAttachmentsExported", { count: summary.attachmentCount }));
+    }
+    toast("success", isMobile() ? path : undefined);
     return true;
   } catch (error) {
     console.error("Markdown export failed:", error);
-    toast("error");
+    toast("error", undefined, error);
     return false;
   }
 }
@@ -104,7 +113,7 @@ export async function exportNoteAsHtml(options: ExportContext): Promise<boolean>
     return true;
   } catch (error) {
     console.error("HTML export failed:", error);
-    toast("error");
+    toast("error", undefined, error);
     return false;
   }
 }
@@ -227,7 +236,7 @@ export async function exportNoteAsImage(options: ExportContext): Promise<boolean
     return true;
   } catch (error) {
     console.error("Image export failed:", error);
-    toast("error");
+    toast("error", undefined, error);
     return false;
   }
 }
@@ -257,7 +266,7 @@ export async function exportNoteAsPdf(options: ExportContext & { itemId: string 
     return true;
   } catch (error) {
     console.error("PDF export failed:", error);
-    toast("error");
+    toast("error", undefined, error);
     return false;
   }
 }

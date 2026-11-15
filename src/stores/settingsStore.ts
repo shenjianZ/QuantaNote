@@ -28,6 +28,7 @@ import {
     importDataZipBytes,
     getAutoBackupConfig,
     updateAutoBackupConfig as updateAutoBackupConfigCmd,
+    ensureEmbeddingIndex,
     saveRemoteBackupPassword as saveRemoteBackupPasswordCmd,
     clearRemoteBackupPassword as clearRemoteBackupPasswordCmd,
     testRemoteBackup as testRemoteBackupCmd,
@@ -90,6 +91,10 @@ export interface AppSettings {
     aiChatModel: string;
     /** AI 问答全库检索（RAG）：开启后提问自动检索相关笔记注入上下文并标注引用 */
     aiRagEnabled: boolean;
+    /** RAG 检索命中条数上限（1-20） */
+    aiRagTopK: number;
+    /** RAG 向量相似度阈值（0-0.99，0 = 不过滤低相关笔记） */
+    aiRagMinScore: number;
     accentColor: string;
     customAccentColors: CustomColor[];
     minimizeToTray: boolean;
@@ -123,6 +128,8 @@ const DEFAULTS: AppSettings = {
     dockPanelWidth: DOCK_PANEL_WIDTH_DEFAULT,
     aiChatModel: "",
     aiRagEnabled: false,
+    aiRagTopK: 5,
+    aiRagMinScore: 0,
     accentColor: "#386c5f",
     customAccentColors: [],
     minimizeToTray: true,
@@ -173,6 +180,8 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
             ? settings.aiChatModel.trim().slice(0, 200)
             : DEFAULTS.aiChatModel,
         aiRagEnabled: typeof settings.aiRagEnabled === "boolean" ? settings.aiRagEnabled : DEFAULTS.aiRagEnabled,
+        aiRagTopK: Math.min(20, Math.max(1, Math.round(Number(settings.aiRagTopK)) || DEFAULTS.aiRagTopK)),
+        aiRagMinScore: Math.min(0.99, Math.max(0, Number(settings.aiRagMinScore) || DEFAULTS.aiRagMinScore)),
         accentColor: settings.accentColor,
         customAccentColors: Array.isArray(settings.customAccentColors)
             ? settings.customAccentColors
@@ -501,6 +510,22 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
         if (key === "locale") {
             i18n.changeLanguage(normalizedValue as string);
+        }
+
+        // 开启全库检索时自动补建缺失向量（关闭期间编辑的笔记；模型未就绪时后端静默跳过）
+        if (key === "aiRagEnabled" && normalizedValue === true) {
+            void ensureEmbeddingIndex()
+                .then((outcome) => {
+                    if (outcome.indexed > 0 && !outcome.cancelled) {
+                        useToastStore
+                            .getState()
+                            .addToast(
+                                "success",
+                                i18n.t("settings:ai.embeddingBackfilled", { count: outcome.indexed }),
+                            );
+                    }
+                })
+                .catch(() => {});
         }
 
         // 同步到 Rust 端

@@ -156,6 +156,8 @@
       "low": "Low",
       "medium": "Medium",
       "high": "High"
-    }
+    },
+    "rag": "Include in AI retrieval",
+    "ragHint": "When off, this note is excluded from full-library AI retrieval (frontmatter rag: false)"
   }
 }

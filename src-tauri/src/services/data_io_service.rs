@@ -766,12 +766,22 @@ pub fn import_data(db: &DbState, json: String) -> Result<(), AppError> {
 
 pub fn save_to_file(path: String, content: String) -> Result<(), AppError> {
     let validated = resolve_user_path(&path)?;
+    ensure_parent_dir(&validated.to_string_lossy())?;
     std::fs::write(&validated, content).map_err(|e| AppError::Io(e.to_string()))
 }
 
 pub fn save_binary_file(path: String, bytes: Vec<u8>) -> Result<(), AppError> {
     let validated = resolve_user_path(&path)?;
+    ensure_parent_dir(&validated.to_string_lossy())?;
     std::fs::write(&validated, bytes).map_err(|e| AppError::Io(e.to_string()))
+}
+
+/// 确保父目录存在：移动端导出等场景落盘到 exports/ 子目录时目录可能尚未创建。
+fn ensure_parent_dir(path: &str) -> Result<(), AppError> {
+    if let Some(parent) = std::path::Path::new(path).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| AppError::Io(e.to_string()))?;
+    }
+    Ok(())
 }
 
 pub fn read_from_file(path: String) -> Result<String, AppError> {

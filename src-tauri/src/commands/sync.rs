@@ -32,11 +32,13 @@ fn build_transport(
                 &webdav.endpoint,
                 &webdav.username,
                 &password,
+                webdav.accept_invalid_certs,
             ),
             Err(_) => crate::sync::webdav_transport::HttpWebDavStore::new(
                 &webdav.endpoint,
                 &webdav.username,
                 "",
+                webdav.accept_invalid_certs,
             ),
         };
         return crate::sync::transport::AnySyncTransport::WebDav(
@@ -180,6 +182,11 @@ pub async fn trigger_sync(
         if webdav.endpoint.trim().is_empty() {
             return Err(AppError::SyncError(
                 "尚未配置 WebDAV 地址，请先在同步设置中配置".to_string(),
+            ));
+        }
+        if webdav.username.trim().is_empty() {
+            return Err(AppError::SyncError(
+                "尚未配置 WebDAV 用户名，请先在同步设置中配置".to_string(),
             ));
         }
         if !webdav.password_configured {
@@ -895,11 +902,15 @@ pub async fn test_webdav_sync_connection(db: State<'_, DbState>) -> Result<bool,
     if config.endpoint.trim().is_empty() {
         return Err(AppError::Validation("请先填写 WebDAV 地址".to_string()));
     }
+    if config.username.trim().is_empty() {
+        return Err(AppError::Validation("请先填写 WebDAV 用户名".to_string()));
+    }
     let password = crate::sync::webdav_config::load_webdav_password()?;
     let store = crate::sync::webdav_transport::HttpWebDavStore::new(
         &config.endpoint,
         &config.username,
         &password,
+        config.accept_invalid_certs,
     );
     let transport =
         crate::sync::webdav_transport::WebDavSyncTransport::new(store, &config.remote_dir);

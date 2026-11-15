@@ -3,8 +3,11 @@ import {
   Copy,
   Bookmark,
   CalendarDays,
+  CheckSquare,
   Edit3,
+  FileDown,
   FileText,
+  ListChecks,
   MoreHorizontal,
   Paperclip,
   Search,
@@ -15,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { MarkdownPreviewWithOutline } from "../components/common/MarkdownPreviewWithOutline";
 import { NoteLinksPanel } from "../components/links/NoteLinksPanel";
 import { DocumentOutline, DocumentOutlineToggle } from "../components/editor/DocumentOutline";
@@ -44,6 +47,7 @@ import { useSearchStore } from "../stores/searchStore";
 import { useTagStore } from "../stores/tagStore";
 import { useToastStore } from "../stores/toastStore";
 import { useSettingsStore } from "../stores/settingsStore";
+import { exportSelectedMarkdownZip } from "../services/tauriCommands";
 import { useViewportContentWidth } from "../hooks/useResponsiveContentWidth";
 import { CONTENT_WIDTH_PREVIEW_BASE, getDockReservedWidth } from "../utils/contentWidth";
 import { MOBILE_BACK_EVENT } from "../utils/platform";
@@ -149,8 +153,52 @@ export function LibraryPage({
   const [calendarCounts, setCalendarCounts] = useState<Record<string, number>>({});
   const [calendarLoading, setCalendarLoading] = useState(false);
   const [calendarRefreshToken, setCalendarRefreshToken] = useState(0);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(new Set());
+  const [exportingSelection, setExportingSelection] = useState(false);
   const filterDetailsRef = useRef<HTMLDetailsElement>(null);
   const menuDetailsRef = useRef<HTMLDetailsElement>(null);
+
+  function toggleNoteSelection(id: string) {
+    setSelectedNoteIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
+  function exitSelectionMode() {
+    setSelectionMode(false);
+    setSelectedNoteIds(new Set());
+  }
+
+  async function handleExportSelected() {
+    if (selectedNoteIds.size === 0 || exportingSelection) return;
+    setExportingSelection(true);
+    try {
+      const path = await save({
+        defaultPath: `quantanote-selected-${new Date().toISOString().slice(0, 10)}.zip`,
+        filters: [{ name: "ZIP", extensions: ["zip"] }],
+      });
+      if (!path) return;
+      const summary = await exportSelectedMarkdownZip([...selectedNoteIds], path, {
+        includeFrontmatter: true,
+        includeAttachments: true,
+      });
+      useToastStore
+        .getState()
+        .addToast("success", t("library:exportSelectedDone", { count: summary.note_count }));
+      exitSelectionMode();
+    } catch (error) {
+      useToastStore.getState().addToast("error", String(error).replace(/^Error:?\s*/i, ""));
+    } finally {
+      setExportingSelection(false);
+    }
+  }
 
   const theme = useAppStore((s) => s.theme);
   const selectedItemDto = useItemStore((s) => s.selectedItem);
@@ -907,11 +955,51 @@ export function LibraryPage({
           </div>
 
           <div
-            className="mb-2 flex min-h-5 items-center justify-between px-1 text-xs text-[var(--muted)]"
+            className="mb-2 flex min-h-5 items-center justify-between gap-2 px-1 text-xs text-[var(--muted)]"
             data-testid="library-result-count"
           >
             <span>{t("library:resultCount", { count: resultTotal })}</span>
-            {normalizedQuery && searchLoadingMore && <span>{t("library:loadingMore")}</span>}
+            <span className="flex items-center gap-2">
+              {normalizedQuery && searchLoadingMore && <span>{t("library:loadingMore")}</span>}
+              {selectionMode ? (
+                <>
+                  <span data-testid="library-selection-count">
+                    {t("library:selectedCount", { count: selectedNoteIds.size })}
+                  </span>
+                  <button
+                    data-testid="library-export-selected-btn"
+                    type="button"
+                    disabled={selectedNoteIds.size === 0 || exportingSelection}
+                    onClick={() => {
+                      void handleExportSelected();
+                    }}
+                    className="flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2 py-1 text-[11px] text-white hover:opacity-90 disabled:opacity-50"
+                  >
+                    <FileDown className="h-3 w-3" />
+                    {t("library:exportSelectedBtn")}
+                  </button>
+                  <button
+                    data-testid="library-exit-selection-btn"
+                    type="button"
+                    onClick={exitSelectionMode}
+                    className="rounded-lg border border-[var(--line)] px-2 py-1 text-[11px] hover:bg-[var(--hover)] hover:text-[var(--text)]"
+                  >
+                    {t("library:exitSelectionBtn")}
+                  </button>
+                </>
+              ) : (
+                <button
+                  data-testid="library-select-mode-btn"
+                  type="button"
+                  title={t("library:selectMode")}
+                  aria-label={t("library:selectMode")}
+                  onClick={() => setSelectionMode(true)}
+                  className="grid h-6 w-6 place-items-center rounded-lg hover:bg-[var(--hover)] hover:text-[var(--text)]"
+                >
+                  <ListChecks className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </span>
           </div>
 
           <div className="min-h-0 flex-1 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--paper)]">
@@ -954,11 +1042,32 @@ export function LibraryPage({
                 renderItem={(item) => (
                   <button
                     key={item.id}
-                    className="group flex h-full w-full items-start gap-3 border-b border-[var(--line)] px-3 py-3.5 text-left transition hover:bg-[var(--hover)] sm:px-4 sm:py-3"
+                    className={`group flex h-full w-full items-start gap-3 border-b border-[var(--line)] px-3 py-3.5 text-left transition hover:bg-[var(--hover)] sm:px-4 sm:py-3 ${
+                      selectionMode && selectedNoteIds.has(item.id) ? "bg-[var(--hover)]" : ""
+                    }`}
                     type="button"
                     data-testid="library-item"
-                    onClick={() => handleOpenItem(item.id)}
+                    onClick={() => (selectionMode ? toggleNoteSelection(item.id) : handleOpenItem(item.id))}
                   >
+                    {selectionMode && (
+                      <span
+                        role="checkbox"
+                        aria-checked={selectedNoteIds.has(item.id)}
+                        tabIndex={0}
+                        data-testid={`library-select-check-${item.id}`}
+                        className={`mt-1 grid h-5 w-5 shrink-0 place-items-center rounded-md border transition ${
+                          selectedNoteIds.has(item.id)
+                            ? "border-[var(--accent)] bg-[var(--accent)] text-white"
+                            : "border-[var(--line)] text-transparent"
+                        }`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleNoteSelection(item.id);
+                        }}
+                      >
+                        <CheckSquare className="h-3.5 w-3.5" />
+                      </span>
+                    )}
                     {(() => {
                       const Icon = item.icon;
                       return (

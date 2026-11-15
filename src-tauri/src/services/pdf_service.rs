@@ -44,7 +44,7 @@ fn escape_typst_raw(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// 行内元素转换：`code`、**粗体**、*斜体*、[链接](url)、$公式$ 原文保留。
+/// 行内元素转换：`code`、**粗体**、~~删除线~~、![图片](attachment://)、[链接](url)、$公式$ 原文保留。
 fn inline_to_typst(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -58,6 +58,34 @@ fn inline_to_typst(text: &str) -> String {
                 out.push_str(&format!("#raw(\"{}\")", escape_typst_raw(&code)));
                 index += end + 2;
                 continue;
+            }
+        }
+        // 删除线 ~~text~~ → #strike[text]（~ 在 typst 中是转义字符，需先拦截）
+        if rest.starts_with("~~") {
+            if let Some(end) = rest[2..].find("~~") {
+                let inner: String = rest[2..2 + end].to_string();
+                out.push_str("#strike[");
+                out.push_str(&inline_to_typst(&inner));
+                out.push(']');
+                index += end + 4;
+                continue;
+            }
+        }
+        // 行内附件图片：与链接语法同形，需在 [ 链接分支之前拦截
+        if rest.starts_with("![") {
+            if let Some(label_end) = rest[2..].find("](") {
+                if let Some(url_end_rel) = rest[label_end + 4..].find(')') {
+                    let alt: String = rest[2..2 + label_end].to_string();
+                    let source = &rest[label_end + 4..label_end + 4 + url_end_rel];
+                    if let Some(id) = attachment_id_from_source(source) {
+                        out.push_str(&format!("#box[image(\"assets/{}\", width: 38%)]", id));
+                    } else {
+                        // 外链图片无法注入字节，保留说明文字
+                        out.push_str(&format!("#emph[图: {}]", inline_to_typst(&alt)));
+                    }
+                    index += label_end + 4 + url_end_rel + 1;
+                    continue;
+                }
             }
         }
         if rest.starts_with("**") {
@@ -245,9 +273,29 @@ pub fn markdown_to_typst(content: &str) -> String {
             }
         }
 
-        // 无序 / 有序列表
+        // 无序 / 有序列表：按原始行缩进输出嵌套层级（typst 以 2 空格缩进表示嵌套，每 2 空格一级）
+        let indent = line.len() - line.trim_start().len();
+        let level = (indent / 2).min(4);
+        let nest_indent = if level == 0 {
+            String::new()
+        } else {
+            " ".repeat(level * 2)
+        };
         if let Some(rest) = trimmed.strip_prefix("- ").or(trimmed.strip_prefix("* ")) {
+            // 任务列表：- [ ] 未完成 / - [x] 已完成
+            let (checkbox, rest) = if let Some(after) = rest.strip_prefix("[ ] ") {
+                ("☐ ", after)
+            } else if rest.strip_prefix("[x] ").is_some() || rest.strip_prefix("[X] ").is_some() {
+                let after = &rest[4..];
+                ("☑ ", after)
+            } else {
+                ("", rest)
+            };
+            out.push_str(&nest_indent);
             out.push_str("- ");
+            if !checkbox.is_empty() {
+                out.push_str(checkbox);
+            }
             out.push_str(&inline_to_typst(rest));
             out.push('\n');
             continue;
@@ -255,6 +303,7 @@ pub fn markdown_to_typst(content: &str) -> String {
         let ordered: Vec<char> = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
         if !ordered.is_empty() && trimmed[ordered.len()..].starts_with(". ") {
             let rest = &trimmed[ordered.len() + 2..];
+            out.push_str(&nest_indent);
             out.push_str("+ ");
             out.push_str(&inline_to_typst(rest));
             out.push('\n');
@@ -349,9 +398,9 @@ pub fn export_note_pdf_blocking(db: &DbState, item_id: &str, path: &str) -> Resu
     let compile_result = engine.compile();
     let document = compile_result
         .output
-        .map_err(|error| AppError::SyncError(format!("PDF 排版失败: {:?}", error)))?;
+        .map_err(|error| AppError::Validation(format!("PDF 排版失败: {:?}", error)))?;
     let pdf = typst_pdf::pdf(&document, &Default::default())
-        .map_err(|error| AppError::SyncError(format!("PDF 生成失败: {:?}", error)))?;
+        .map_err(|error| AppError::Validation(format!("PDF 生成失败: {:?}", error)))?;
     if let Some(parent) = std::path::Path::new(path).parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| AppError::Io(e.to_string()))?;
@@ -408,6 +457,40 @@ mod tests {
         let typst = markdown_to_typst(markdown);
         assert!(typst.contains("#image(\"assets/att-abc123\", width: 82%)"));
         assert!(typst.contains("示意图"));
+    }
+
+    #[test]
+    fn strikethrough_converts_to_strike() {
+        assert_eq!(inline_to_typst("~~过期~~"), "#strike[过期]");
+        assert_eq!(
+            inline_to_typst("前 ~~删 **粗** 除~~ 后"),
+            "前 #strike[删 *粗* 除] 后"
+        );
+        // 未闭合的 ~~ 按普通文本转义，不误吞
+        assert!(inline_to_typst("波浪~~线").contains("波浪"));
+    }
+
+    #[test]
+    fn inline_attachment_image_becomes_boxed_image() {
+        let typst = inline_to_typst("行内 ![小图](attachment://att-inline9) 继续文字");
+        assert!(typst.contains("#box[image(\"assets/att-inline9\", width: 38%)]"));
+        assert!(typst.contains("继续文字"));
+        // 外链行内图片退化为文字说明
+        let external = inline_to_typst("看 ![照片](https://example.com/a.png) 这里");
+        assert!(external.contains("#emph[图: 照片]"));
+        assert!(!external.contains("#image"));
+    }
+
+    #[test]
+    fn nested_and_task_lists_keep_indentation() {
+        let markdown = "- 甲项\n  - 子项A\n  - 子项B\n- 乙项\n\n- [ ] 待办\n- [x] 已办\n";
+        let typst = markdown_to_typst(markdown);
+        assert!(typst.contains("- 甲项"));
+        assert!(typst.contains("  - 子项A"));
+        assert!(typst.contains("  - 子项B"));
+        // 任务列表复选框
+        assert!(typst.contains("- ☐ 待办"));
+        assert!(typst.contains("- ☑ 已办"));
     }
 
     /// 真实 typst 编译冒烟测试：验证系统字体扫描与 PDF 输出链路。

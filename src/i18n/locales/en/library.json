@@ -5,6 +5,11 @@
   "searchPlaceholder": "Search notes",
   "searching": "Searching",
   "resultCount": "{{count}} notes",
+  "selectMode": "Multi-select export",
+  "selectedCount": "{{count}} selected",
+  "exportSelectedBtn": "Export selected",
+  "exitSelectionBtn": "Exit",
+  "exportSelectedDone": "Exported {{count}} notes as Markdown ZIP",
   "loadingMore": "Loading more…",
   "calendar": {
     "open": "Calendar view",

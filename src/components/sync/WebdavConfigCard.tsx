@@ -10,6 +10,7 @@ import {
   type WebdavSyncConfig,
 } from "../../services/tauriCommands";
 import { useToastStore } from "../../stores/toastStore";
+import { useSyncStore } from "../../stores/syncStore";
 
 const inputClass =
     "w-full rounded-xl border border-[var(--line)] bg-[var(--field)] px-4 py-2.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]";
@@ -22,11 +23,20 @@ export function WebdavConfigCard() {
     const [saving, setSaving] = useState(false);
     const [testing, setTesting] = useState(false);
     const [testResult, setTestResult] = useState<boolean | null>(null);
+    const [testError, setTestError] = useState("");
 
     useEffect(() => {
         getWebdavSyncConfig()
             .then(setConfig)
-            .catch(() => setConfig({ endpoint: "", username: "", remote_dir: "", password_configured: false }));
+            .catch(() =>
+                setConfig({
+                    endpoint: "",
+                    username: "",
+                    remote_dir: "",
+                    password_configured: false,
+                    accept_invalid_certs: false,
+                }),
+            );
     }, []);
 
     async function handleSave() {
@@ -41,9 +51,12 @@ export function WebdavConfigCard() {
                 username: config.username,
                 remote_dir: config.remote_dir,
                 password_configured: config.password_configured || Boolean(password.trim()),
+                accept_invalid_certs: Boolean(config.accept_invalid_certs),
             });
             setConfig(saved);
             setPassword("");
+            // 刷新 syncStore 配置镜像并重评估自动同步定时器
+            void useSyncStore.getState().refreshWebdavConfig();
             useToastStore.getState().addToast("success", t("sync:webdavSaved"));
         } catch (error) {
             useToastStore.getState().addToast("error", String(error));
@@ -55,11 +68,13 @@ export function WebdavConfigCard() {
     async function handleTest() {
         setTesting(true);
         setTestResult(null);
+        setTestError("");
         try {
             const result = await testWebdavSyncConnection();
             setTestResult(result);
-        } catch {
+        } catch (error) {
             setTestResult(false);
+            setTestError(String(error).replace(/^Error:?\s*/i, ""));
         } finally {
             setTesting(false);
         }
@@ -70,6 +85,8 @@ export function WebdavConfigCard() {
         try {
             await clearWebdavSyncPassword();
             setConfig((current) => (current ? { ...current, password_configured: false } : current));
+            // 密码清除后自动同步条件不再满足，重评估定时器
+            void useSyncStore.getState().refreshWebdavConfig();
             useToastStore.getState().addToast("success", t("sync:webdavPasswordCleared"));
         } catch (error) {
             useToastStore.getState().addToast("error", String(error));
@@ -141,6 +158,27 @@ export function WebdavConfigCard() {
                 />
             </div>
 
+            <label
+                data-testid="webdav-accept-certs-row"
+                className="flex cursor-pointer items-start gap-2.5 rounded-xl bg-[var(--field)] px-3.5 py-2.5"
+            >
+                <input
+                    data-testid="webdav-accept-certs-toggle"
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+                    checked={Boolean(config.accept_invalid_certs)}
+                    onChange={(e) => setConfig({ ...config, accept_invalid_certs: e.target.checked })}
+                />
+                <span>
+                    <span className="block text-xs font-medium text-[var(--text)]">
+                        {t("sync:webdavAcceptInvalidCerts")}
+                    </span>
+                    <span className="block text-[10px] leading-4 text-[var(--muted)]">
+                        {t("sync:webdavAcceptInvalidCertsDesc")}
+                    </span>
+                </span>
+            </label>
+
             <div className="flex flex-wrap items-center gap-2">
                 <button
                     data-testid="webdav-save-btn"
@@ -179,10 +217,17 @@ export function WebdavConfigCard() {
             {testResult !== null && (
                 <div
                     data-testid="webdav-test-result"
-                    className={`flex items-center gap-1.5 text-xs ${testResult ? "text-green-400" : "text-red-400"}`}
+                    className={`flex flex-col gap-0.5 text-xs ${testResult ? "text-green-400" : "text-red-400"}`}
                 >
-                    {testResult ? <CheckCircle className="h-3.5 w-3.5" /> : <AlertCircle className="h-3.5 w-3.5" />}
-                    {testResult ? t("sync:webdavTestSuccess") : t("sync:webdavTestFailed")}
+                    <span className="flex items-center gap-1.5">
+                        {testResult ? <CheckCircle className="h-3.5 w-3.5" /> : <AlertCircle className="h-3.5 w-3.5" />}
+                        {testResult ? t("sync:webdavTestSuccess") : t("sync:webdavTestFailed")}
+                    </span>
+                    {!testResult && testError && (
+                        <span className="pl-5 text-[10px] leading-4 opacity-80" data-testid="webdav-test-error">
+                            {testError}
+                        </span>
+                    )}
                 </div>
             )}
         </div>

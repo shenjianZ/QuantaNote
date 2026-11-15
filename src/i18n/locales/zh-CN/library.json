@@ -5,6 +5,11 @@
   "searchPlaceholder": "搜索记录",
   "searching": "搜索中",
   "resultCount": "共 {{count}} 条记录",
+  "selectMode": "多选导出",
+  "selectedCount": "已选 {{count}} 篇",
+  "exportSelectedBtn": "导出所选",
+  "exitSelectionBtn": "退出多选",
+  "exportSelectedDone": "已导出 {{count}} 篇笔记为 Markdown ZIP",
   "loadingMore": "加载更多…",
   "calendar": {
     "open": "日历视图",

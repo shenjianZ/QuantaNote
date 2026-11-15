@@ -6,6 +6,7 @@
 //! 推理全本地，笔记内容不外发。
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
@@ -41,6 +42,43 @@ pub fn model_dir() -> PathBuf {
 pub fn model_files_present() -> bool {
     let dir = model_dir();
     MODEL_FILES.iter().all(|name| dir.join(name).is_file())
+}
+
+/// 从本地目录导入模型文件（离线环境无法联网下载时使用）。
+/// 所需三个文件齐备才复制，任一缺失直接报错不产生半成品目录。
+pub fn import_model_from_dir(source_dir: &str) -> Result<(), AppError> {
+    let source = PathBuf::from(source_dir);
+    for name in MODEL_FILES {
+        if !source.join(name).is_file() {
+            return Err(AppError::Validation(format!(
+                "所选目录缺少模型文件: {}（需要 model.safetensors / tokenizer.json / config.json）",
+                name
+            )));
+        }
+    }
+    let target = model_dir();
+    std::fs::create_dir_all(&target).map_err(|e| AppError::Io(e.to_string()))?;
+    for name in MODEL_FILES {
+        std::fs::copy(source.join(name), target.join(name))
+            .map_err(|e| AppError::Io(format!("复制 {} 失败: {}", name, e)))?;
+    }
+    Ok(())
+}
+
+/// 批量索引（重建/差量补建）的取消标志：置位后循环在当前篇完成后提前返回。
+static INDEXING_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+/// 请求取消正在进行的批量索引；返回是否成功置位。
+pub fn request_cancel_indexing() -> bool {
+    !INDEXING_CANCELLED.swap(true, Ordering::SeqCst)
+}
+
+fn indexing_cancelled() -> bool {
+    INDEXING_CANCELLED.load(Ordering::SeqCst)
+}
+
+fn clear_indexing_cancel() {
+    INDEXING_CANCELLED.store(false, Ordering::SeqCst);
 }
 
 fn resolve_download_base(mirror: Option<&str>) -> String {
@@ -370,12 +408,17 @@ pub fn remove_item_embeddings(db: &DbState, item_id: &str) -> Result<(), AppErro
 }
 
 /// 为单篇笔记重建向量（标题并入首块提升召回）。返回块数。
+/// frontmatter 标记 `rag: false` 的笔记不参与全库问答：清掉已有向量并返回 0。
 pub fn index_item_blocking(
     db: &DbState,
     item_id: &str,
     title: &str,
     content: &str,
 ) -> Result<usize, AppError> {
+    if crate::services::markdown_io_service::note_rag_disabled(content) {
+        remove_item_embeddings(db, item_id)?;
+        return Ok(0);
+    }
     let chunks = split_into_chunks(content);
     if chunks.is_empty() {
         remove_item_embeddings(db, item_id)?;
@@ -449,12 +492,20 @@ pub fn embedding_status(db: &DbState) -> EmbeddingStatus {
     }
 }
 
-/// 全量重建向量索引（回收站除外），逐篇回调进度。返回已索引笔记数。
+/// 批量索引结果：已索引笔记数与是否被用户取消。
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct IndexRunOutcome {
+    pub indexed: usize,
+    pub cancelled: bool,
+}
+
+/// 全量重建向量索引（回收站除外），逐篇回调进度；支持取消（当前篇完成后停止）。
 pub fn rebuild_all_blocking(
     db: &DbState,
     mut on_progress: impl FnMut(usize, usize),
-) -> Result<usize, AppError> {
+) -> Result<IndexRunOutcome, AppError> {
     load_runtime()?;
+    clear_indexing_cancel();
     let items: Vec<(String, String, String)> = {
         let conn = db
             .conn
@@ -482,7 +533,12 @@ pub fn rebuild_all_blocking(
 
     let total = items.len();
     let mut indexed = 0usize;
+    let mut cancelled = false;
     for (index, (item_id, title, content)) in items.into_iter().enumerate() {
+        if indexing_cancelled() {
+            cancelled = true;
+            break;
+        }
         match index_item_blocking(db, &item_id, &title, &content) {
             Ok(chunks) => {
                 if chunks > 0 {
@@ -495,7 +551,73 @@ pub fn rebuild_all_blocking(
         }
         on_progress(index + 1, total);
     }
-    Ok(indexed)
+    Ok(IndexRunOutcome { indexed, cancelled })
+}
+
+/// 差量补建：仅为"未删除且有内容、但当前模型尚无向量"的笔记补索引。
+/// 用于开启 RAG 或模型下载完成后，自动补齐关闭期间创建/编辑漏掉的笔记。
+/// 模型未就绪时静默返回（indexed=0），不视为错误。
+pub fn reindex_missing_blocking(
+    db: &DbState,
+    mut on_progress: impl FnMut(usize, usize),
+) -> Result<IndexRunOutcome, AppError> {
+    if !model_files_present() {
+        return Ok(IndexRunOutcome {
+            indexed: 0,
+            cancelled: false,
+        });
+    }
+    load_runtime()?;
+    clear_indexing_cancel();
+    let items: Vec<(String, String, String)> = {
+        let conn = db
+            .conn
+            .lock()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT i.id, i.title, i.content
+                 FROM items i
+                 LEFT JOIN item_embeddings e ON e.item_id = i.id AND e.model_id = ?1
+                 WHERE i.deleted_at IS NULL AND e.item_id IS NULL
+                   AND (i.content IS NOT NULL AND TRIM(i.content) != '')
+                 ORDER BY i.created_at ASC",
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = stmt
+            .query_map(rusqlite::params![MODEL_ID], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| AppError::Database(e.to_string()))?
+    };
+
+    let total = items.len();
+    let mut indexed = 0usize;
+    let mut cancelled = false;
+    for (index, (item_id, title, content)) in items.into_iter().enumerate() {
+        if indexing_cancelled() {
+            cancelled = true;
+            break;
+        }
+        match index_item_blocking(db, &item_id, &title, &content) {
+            Ok(chunks) => {
+                if chunks > 0 {
+                    indexed += 1;
+                }
+            }
+            Err(error) => {
+                log::warn!("笔记 {} 差量补建失败: {}", item_id, error);
+            }
+        }
+        on_progress(index + 1, total);
+    }
+    Ok(IndexRunOutcome { indexed, cancelled })
 }
 
 #[cfg(test)]

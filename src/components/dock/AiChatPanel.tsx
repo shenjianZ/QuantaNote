@@ -102,6 +102,7 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
   const summarizedUntil = useAiChatStore((s) => s.summarizedUntil);
   const noteRefs = useAiChatStore((s) => s.noteRefs);
   const retrievedNotes = useAiChatStore((s) => s.retrievedNotes);
+  const retrievalMissed = useAiChatStore((s) => s.retrievalMissed);
   const load = useAiChatStore((s) => s.load);
   const switchSession = useAiChatStore((s) => s.switchSession);
   const createSession = useAiChatStore((s) => s.createSession);
@@ -646,6 +647,14 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
                 ))}
               </div>
             </div>
+          )}
+
+          {retrievalMissed && !generating && !streamingDraft && (
+            <p className="px-0.5 text-[10px] text-[var(--muted)]" data-testid="doc-ai-chat-retrieval-missed">
+              {retrievalMissed.failed
+                ? t("document:chat.retrievalFailed")
+                : t("document:chat.retrievalEmpty")}
+            </p>
           )}
 
           {(generating || streamingDraft) && (

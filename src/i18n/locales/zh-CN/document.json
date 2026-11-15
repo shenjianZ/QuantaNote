@@ -100,6 +100,8 @@
     "findingRelated": "正在查找相关笔记…",
     "noRelated": "没有找到相关笔记",
     "retrievedBanner": "已检索 {{count}} 篇相关笔记",
+    "retrievalEmpty": "未在笔记中找到相关内容，本次回答未引用笔记",
+    "retrievalFailed": "全库检索失败，本次回答仅使用当前上下文",
     "ragToggle": "全库检索",
     "ragOn": "开",
     "ragOff": "关"
@@ -128,6 +130,7 @@
     "menuHtml": "导出 HTML 网页",
     "menuImage": "导出长图 (PNG)",
     "menuPdf": "导出 PDF",
-    "pdfWorking": "正在生成 PDF，请稍候…"
+    "pdfWorking": "正在生成 PDF，请稍候…",
+    "mdAttachmentsExported": "已同时导出 {{count}} 个附件到同名 _assets 目录"
   }
 }

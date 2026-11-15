@@ -144,7 +144,11 @@ pub(crate) fn note_rag_disabled(content: &str) -> bool {
             Some(value) => value,
             None => continue,
         };
-        let value = value.trim().trim_matches('"').trim_matches('\'').to_lowercase();
+        let value = value
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .to_lowercase();
         if matches!(
             value.as_str(),
             "false" | "no" | "off" | "0" | "private" | "\"false\""
@@ -223,6 +227,7 @@ pub fn export_markdown_zip(
     db: &DbState,
     path: &str,
     options: &MarkdownExportOptions,
+    item_ids: Option<&[String]>,
 ) -> Result<MarkdownExportSummary, AppError> {
     let dest = PathBuf::from(path);
     if dest.as_os_str().is_empty() {
@@ -242,6 +247,14 @@ pub fn export_markdown_zip(
     let live_items: Vec<serde_json::Value> = all_items
         .into_iter()
         .filter(|row| row["deleted_at"].is_null())
+        .filter(|row| match item_ids {
+            // 批量导出：仅保留指定笔记
+            Some(ids) => row["id"]
+                .as_str()
+                .map(|id| ids.iter().any(|want| want == id))
+                .unwrap_or(false),
+            None => true,
+        })
         .collect();
     let attachments_index = if options.include_attachments {
         load_attachments_index(&conn)?
@@ -362,8 +375,113 @@ pub fn export_markdown_zip_to_default(
         "quantanote-markdown-{}.zip",
         chrono::Local::now().format("%Y%m%d-%H%M%S")
     ));
-    export_markdown_zip(db, &path.to_string_lossy(), options)?;
+    export_markdown_zip(db, &path.to_string_lossy(), options, None)?;
     Ok(path.to_string_lossy().to_string())
+}
+
+/// 单篇笔记导出 Markdown 文件：附件复制到 `<md 同名>_assets/` 目录并重写正文引用，
+/// 使导出的 .md 脱离本机数据目录后图片仍可显示（与整库 ZIP 行为一致）。
+/// 无附件引用时不创建 assets 目录；附件物理文件缺失时跳过该文件、引用保留原样。
+pub fn export_note_markdown(
+    db: &DbState,
+    item_id: &str,
+    md_path: &str,
+    include_frontmatter: bool,
+) -> Result<MarkdownExportSummary, AppError> {
+    let dest = PathBuf::from(md_path);
+    if dest.as_os_str().is_empty() {
+        return Err(AppError::Validation("导出路径无效".to_string()));
+    }
+    if let Some(parent) = dest.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| AppError::Io(e.to_string()))?;
+        }
+    }
+
+    let (item_type, content) = {
+        let conn = db
+            .conn
+            .lock()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        conn.query_row(
+            "SELECT item_type, COALESCE(content, '') FROM items WHERE id = ?1 AND deleted_at IS NULL",
+            rusqlite::params![item_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .map_err(|e| AppError::Database(format!("笔记不存在或已删除: {}", e)))?
+    };
+
+    let prepared = if include_frontmatter {
+        ensure_qn_type(&content, &item_type)
+    } else {
+        strip_markdown_frontmatter(&content).to_string()
+    };
+
+    // 无附件引用：直接写 md，不建 assets 目录
+    let referenced: HashSet<String> = storage_service::collect_attachment_references(&prepared)
+        .into_iter()
+        .collect();
+    if referenced.is_empty() {
+        std::fs::write(&dest, prepared.as_bytes()).map_err(|e| AppError::Io(e.to_string()))?;
+        return Ok(MarkdownExportSummary {
+            note_count: 1,
+            attachment_count: 0,
+        });
+    }
+
+    let attachments_index = {
+        let conn = db
+            .conn
+            .lock()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        load_attachments_index(&conn)?
+    };
+    let data_dir = paths::quantanote_dir();
+
+    // assets 目录与 .md 同级：<md 文件名去扩展名>_assets
+    let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("note");
+    let assets_dir_name = format!("{}_assets", sanitize_markdown_filename(stem));
+    let assets_dir = dest
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join(&assets_dir_name);
+    std::fs::create_dir_all(&assets_dir).map_err(|e| AppError::Io(e.to_string()))?;
+
+    let mut attachment_paths: HashMap<String, String> = HashMap::new();
+    let mut used_names: HashSet<String> = HashSet::new();
+    let mut attachment_count = 0usize;
+    for id in referenced {
+        let Some((filename, file_path)) = attachments_index.get(&id) else {
+            continue;
+        };
+        let base = sanitize_markdown_filename(filename);
+        let short_id: String = id.chars().take(8).collect();
+        let mut name = base.clone();
+        if !used_names.insert(name.clone()) {
+            name = format!("{}-{}", base, short_id);
+            used_names.insert(name.clone());
+        }
+        let source =
+            crate::services::data_io_service::resolve_safe_attachment_path(&data_dir, file_path);
+        let source = match source {
+            Ok(source) => source,
+            Err(_) => continue, // 附件记录存在但路径异常：跳过文件，引用保留原样
+        };
+        if !source.is_file() {
+            continue;
+        }
+        if std::fs::copy(&source, assets_dir.join(&name)).is_ok() {
+            attachment_count += 1;
+            attachment_paths.insert(id, format!("{}/{}", assets_dir_name, name));
+        }
+    }
+
+    let (rewritten, _) = rewrite_attachment_references(&prepared, &attachment_paths);
+    std::fs::write(&dest, rewritten.as_bytes()).map_err(|e| AppError::Io(e.to_string()))?;
+    Ok(MarkdownExportSummary {
+        note_count: 1,
+        attachment_count,
+    })
 }
 
 #[cfg(test)]
@@ -407,6 +525,30 @@ mod tests {
         assert_eq!(strip_markdown_frontmatter(plain), plain);
         let with_bom = "\u{FEFF}---\nstatus: done\n---\n正文";
         assert_eq!(strip_markdown_frontmatter(with_bom), "正文");
+    }
+
+    #[test]
+    fn note_rag_disabled_parses_rag_flag() {
+        // 显式关闭（多种写法）
+        for content in [
+            "---\nrag: false\n---\n正文",
+            "---\nstatus: inbox\nrag: false\n---\n正文",
+            "---\nrag: \"false\"\n---\n正文",
+            "---\nrag: no\n---\n正文",
+            "---\nrag: PRIVATE\n---\n正文",
+        ] {
+            assert!(note_rag_disabled(content), "应识别为排除: {}", content);
+        }
+        // 未标记 / 显式开启 / 非 frontmatter / rag 出现在正文
+        for content in [
+            "普通正文",
+            "---\nstatus: inbox\n---\n正文",
+            "---\nrag: true\n---\n正文",
+            "---\n这不是YAML\n---\nrag: false",
+            "正文里出现 rag: false 不算数",
+        ] {
+            assert!(!note_rag_disabled(content), "不应识别为排除: {}", content);
+        }
     }
 
     #[test]
@@ -491,6 +633,7 @@ mod tests {
                 include_frontmatter: true,
                 include_attachments: true,
             },
+            None,
         )
         .expect("export zip");
 
@@ -527,6 +670,7 @@ mod tests {
                 include_frontmatter: false,
                 include_attachments: true,
             },
+            None,
         )
         .expect("export plain");
         let file = std::fs::File::open(&plain_path).unwrap();
@@ -565,6 +709,7 @@ mod tests {
                 include_frontmatter: false,
                 include_attachments: false,
             },
+            None,
         )
         .expect("export");
 
@@ -604,5 +749,64 @@ mod tests {
         )
         .unwrap();
         id
+    }
+
+    #[test]
+    fn export_note_markdown_writes_assets_and_rewrites() {
+        let (db, _guard) = service_db();
+        let item = crate::services::item_service::create_item(
+            &db,
+            "单篇导出 笔记".to_string(),
+            "note".to_string(),
+            Some("---\nstatus: inbox\n---\n正文 ![图](attachment://att-replaced)".to_string()),
+        )
+        .expect("create item");
+        {
+            let conn = db.conn.lock().unwrap();
+            let source_dir = unique_temp_dir("markdown-io-src");
+            let source = source_dir.join("图.png");
+            std::fs::write(&source, b"png-bytes").expect("write attachment");
+            let _ = attachment_repository_add_for_test(&conn, &item.id, &source);
+        }
+
+        let out_dir = unique_temp_dir("markdown-io-note");
+        let md_path = out_dir.join("单篇导出 笔记.md");
+        let summary =
+            export_note_markdown(&db, &item.id, &md_path.to_string_lossy(), true).expect("export");
+
+        assert_eq!(summary.note_count, 1);
+        assert_eq!(summary.attachment_count, 1);
+        let content = std::fs::read_to_string(&md_path).unwrap();
+        assert!(content.starts_with("---\nstatus: inbox\n---\n正文"));
+        assert!(content.contains("](单篇导出 笔记_assets/"));
+        assert!(!content.contains("attachment://att-replaced"));
+        assert!(md_path
+            .parent()
+            .unwrap()
+            .join("单篇导出 笔记_assets/图.png")
+            .is_file());
+    }
+
+    #[test]
+    fn export_note_markdown_without_attachments_skips_assets_dir() {
+        let (db, _guard) = service_db();
+        let item = crate::services::item_service::create_item(
+            &db,
+            "纯文本笔记".to_string(),
+            "note".to_string(),
+            Some("没有附件的正文".to_string()),
+        )
+        .expect("create item");
+
+        let out_dir = unique_temp_dir("markdown-io-note");
+        let md_path = out_dir.join("纯文本笔记.md");
+        let summary =
+            export_note_markdown(&db, &item.id, &md_path.to_string_lossy(), false).expect("export");
+
+        assert_eq!(summary.note_count, 1);
+        assert_eq!(summary.attachment_count, 0);
+        assert_eq!(std::fs::read_to_string(&md_path).unwrap(), "没有附件的正文");
+        // 无附件时不创建 assets 目录
+        assert!(!md_path.parent().unwrap().join("纯文本笔记_assets").exists());
     }
 }

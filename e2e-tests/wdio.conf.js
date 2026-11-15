@@ -173,7 +173,10 @@ export const config = {
     killExistingDriver();
     killExistingApp();
     expectedExit = false;
-    tauriDriver = spawn("tauri-driver", [], {
+    // 本地已下载的 msedgedriver：tauri-driver 内置缓存的版本可能落后于系统自动升级的 Edge
+    const nativeDriver = path.join(__dirname, "..", ".e2e-tools", "msedgedriver.exe");
+    const driverArgs = fs.existsSync(nativeDriver) ? ["--native-driver", nativeDriver] : [];
+    tauriDriver = spawn("tauri-driver", driverArgs, {
       env: {
         ...process.env,
         QUANTANOTE_DATA_DIR: dataDir,

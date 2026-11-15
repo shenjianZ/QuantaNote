@@ -111,6 +111,45 @@ pub struct WebDavSyncTransport<S: WebDavStore> {
     pending_push: tokio::sync::Mutex<Vec<SyncRecordPayload>>,
 }
 
+/// meta CAS（If-Match）冲突错误文案：commit 重试逻辑据此识别 412。
+pub(crate) const CAS_CONFLICT_MSG: &str = "远端已被其他设备更新，请重新同步";
+
+fn is_cas_conflict(error: &AppError) -> bool {
+    matches!(error, AppError::SyncError(message) if message == CAS_CONFLICT_MSG)
+}
+
+/// 记录集是否与远端快照完全一致（排序后按序列化字节比较）。
+fn records_unchanged(
+    new: &HashMap<(String, String), SyncRecordPayload>,
+    remote: &[SyncRecordPayload],
+) -> bool {
+    if new.len() != remote.len() {
+        return false;
+    }
+    let mut new_sorted: Vec<&SyncRecordPayload> = new.values().collect();
+    new_sorted.sort_by(|a, b| (&a.table_name, &a.record_id).cmp(&(&b.table_name, &b.record_id)));
+    let mut remote_sorted: Vec<&SyncRecordPayload> = remote.iter().collect();
+    remote_sorted.sort_by(|a, b| (&a.table_name, &a.record_id).cmp(&(&b.table_name, &b.record_id)));
+    serde_json::to_string(&new_sorted).ok() == serde_json::to_string(&remote_sorted).ok()
+}
+
+/// 附件清单是否与远端快照完全一致。
+fn attachments_unchanged(new: &[RemoteAttachmentInfo], remote: &[RemoteAttachmentInfo]) -> bool {
+    if new.len() != remote.len() {
+        return false;
+    }
+    let serialize = |list: &[RemoteAttachmentInfo]| -> Vec<String> {
+        list.iter()
+            .filter_map(|value| serde_json::to_string(value).ok())
+            .collect()
+    };
+    let mut a = serialize(new);
+    let mut b = serialize(remote);
+    a.sort();
+    b.sort();
+    a == b
+}
+
 impl<S: WebDavStore> WebDavSyncTransport<S> {
     pub fn new(store: S, remote_dir: &str) -> Self {
         Self {
@@ -168,11 +207,122 @@ impl<S: WebDavStore> WebDavSyncTransport<S> {
             }
         }
     }
+
+    /// 单次 commit 尝试：组装快照（远端最新 ∪ 本次推送）→ 上传 → CAS 回写 meta。
+    async fn commit_attempt(
+        &self,
+        pending_records: &[SyncRecordPayload],
+        attachments: &[serde_json::Value],
+    ) -> Result<CommitResult, AppError> {
+        let (meta, meta_etag) = self.read_meta().await?;
+
+        // 新快照记录集 = 最新远端快照 ∪ 本次推送（推送覆盖同键记录，tombstone 也以记录形态覆盖）
+        let mut records_map: HashMap<(String, String), SyncRecordPayload> = HashMap::new();
+        let mut remote_snapshot: Option<WebdavSnapshot> = None;
+        if !meta.latest_snapshot_id.is_empty() {
+            if let Some(snapshot) = self.read_snapshot(&meta.latest_snapshot_id).await? {
+                for record in snapshot.records.iter() {
+                    records_map.insert(
+                        (record.table_name.clone(), record.record_id.clone()),
+                        record.clone(),
+                    );
+                }
+                remote_snapshot = Some(snapshot);
+            }
+        }
+        for record in pending_records {
+            records_map.insert(
+                (record.table_name.clone(), record.record_id.clone()),
+                record.clone(),
+            );
+        }
+
+        let attachment_list: Vec<RemoteAttachmentInfo> = attachments
+            .iter()
+            .filter_map(|value| serde_json::from_value(value.clone()).ok())
+            .collect();
+
+        // 无新推送且记录/附件与远端一致：跳过快照上传与 meta 回写，避免空转全量重传
+        if pending_records.is_empty() {
+            if let Some(remote) = remote_snapshot.as_ref() {
+                if records_unchanged(&records_map, &remote.records)
+                    && attachments_unchanged(&attachment_list, &remote.attachments)
+                {
+                    return Ok(CommitResult {
+                        snapshot_id: meta.latest_snapshot_id.clone(),
+                        created_at: meta.updated_at.clone(),
+                    });
+                }
+            }
+        }
+
+        let now = chrono::Utc::now().to_rfc3339();
+        let new_id = format!(
+            "snap-{}-{}",
+            chrono::Utc::now().format("%Y%m%d%H%M%S%3f"),
+            &uuid::Uuid::new_v4().simple().to_string()[..8]
+        );
+        let snapshot = WebdavSnapshot {
+            snapshot_id: new_id.clone(),
+            created_at: now.clone(),
+            records: records_map.into_values().collect(),
+            attachments: attachment_list,
+        };
+        let json = serde_json::to_vec(&snapshot)
+            .map_err(|e| AppError::SyncError(format!("快照序列化失败: {}", e)))?;
+        let compressed = gzip_bytes(&json)?;
+        self.store
+            .put(&self.snapshot_path(&new_id), compressed, None)
+            .await?;
+
+        // CAS 回写 meta：ETag 不匹配说明另一设备刚 commit 过
+        let mut next_meta = meta;
+        next_meta.snapshots.insert(0, new_id.clone());
+        let keep: Vec<String> = next_meta
+            .snapshots
+            .iter()
+            .take(MAX_SNAPSHOTS_KEPT)
+            .cloned()
+            .collect();
+        let removed: Vec<String> = next_meta
+            .snapshots
+            .iter()
+            .skip(MAX_SNAPSHOTS_KEPT)
+            .cloned()
+            .collect();
+        next_meta.snapshots = keep;
+        next_meta.latest_snapshot_id = new_id.clone();
+        next_meta.version = next_meta.version.saturating_add(1);
+        next_meta.updated_at = now.clone();
+        let meta_json = serde_json::to_vec(&next_meta)
+            .map_err(|e| AppError::SyncError(format!("meta 序列化失败: {}", e)))?;
+        self.store
+            .put(&self.meta_path(), meta_json, meta_etag.as_deref())
+            .await?;
+
+        // 清理超出保留数的旧快照（尽力而为）
+        for snapshot_id in removed {
+            let _ = self.store.delete(&self.snapshot_path(&snapshot_id)).await;
+        }
+
+        Ok(CommitResult {
+            snapshot_id: new_id,
+            created_at: now,
+        })
+    }
 }
 
 impl<S: WebDavStore> SyncTransportApi for WebDavSyncTransport<S> {
     async fn test_connection(&self) -> Result<bool, AppError> {
-        self.ensure_layout().await;
+        // 真实探测：逐级 MKCOL（已存在/服务器自管路径返回 405 也视为成功），
+        // 认证失败、地址不可达、无写权限等错误原样透传，避免"假成功"误导用户。
+        self.store.mkcol(&self.remote_dir).await?;
+        self.store
+            .mkcol(&format!("{}/snapshots", self.remote_dir))
+            .await?;
+        self.store
+            .mkcol(&format!("{}/attachments", self.remote_dir))
+            .await?;
         Ok(true)
     }
 
@@ -320,86 +470,23 @@ impl<S: WebDavStore> SyncTransportApi for WebDavSyncTransport<S> {
         _attachments_complete: bool,
     ) -> Result<CommitResult, AppError> {
         self.ensure_layout().await;
-        let mut pending = self.pending_push.lock().await;
-        let (meta, meta_etag) = self.read_meta().await?;
-
-        // 新快照记录集 = 最新远端快照 ∪ 本次推送（推送覆盖同键记录，tombstone 也以记录形态覆盖）
-        let mut records_map: HashMap<(String, String), SyncRecordPayload> = HashMap::new();
-        if !meta.latest_snapshot_id.is_empty() {
-            if let Some(snapshot) = self.read_snapshot(&meta.latest_snapshot_id).await? {
-                for record in snapshot.records {
-                    records_map.insert(
-                        (record.table_name.clone(), record.record_id.clone()),
-                        record,
-                    );
-                }
-            }
-        }
-        for record in pending.drain(..) {
-            records_map.insert(
-                (record.table_name.clone(), record.record_id.clone()),
-                record,
-            );
-        }
-
-        let attachment_list: Vec<RemoteAttachmentInfo> = attachments
-            .iter()
-            .filter_map(|value| serde_json::from_value(value.clone()).ok())
-            .collect();
-
-        let now = chrono::Utc::now().to_rfc3339();
-        let new_id = format!(
-            "snap-{}-{}",
-            chrono::Utc::now().format("%Y%m%d%H%M%S%3f"),
-            &uuid::Uuid::new_v4().simple().to_string()[..8]
-        );
-        let snapshot = WebdavSnapshot {
-            snapshot_id: new_id.clone(),
-            created_at: now.clone(),
-            records: records_map.into_values().collect(),
-            attachments: attachment_list,
+        let pending_records: Vec<SyncRecordPayload> = {
+            let mut pending = self.pending_push.lock().await;
+            std::mem::take(&mut *pending)
         };
-        let json = serde_json::to_vec(&snapshot)
-            .map_err(|e| AppError::SyncError(format!("快照序列化失败: {}", e)))?;
-        let compressed = gzip_bytes(&json)?;
-        self.store
-            .put(&self.snapshot_path(&new_id), compressed, None)
-            .await?;
-
-        // CAS 回写 meta：ETag 不匹配说明另一设备刚 commit 过
-        let mut next_meta = meta;
-        next_meta.snapshots.insert(0, new_id.clone());
-        let keep: Vec<String> = next_meta
-            .snapshots
-            .iter()
-            .take(MAX_SNAPSHOTS_KEPT)
-            .cloned()
-            .collect();
-        let removed: Vec<String> = next_meta
-            .snapshots
-            .iter()
-            .skip(MAX_SNAPSHOTS_KEPT)
-            .cloned()
-            .collect();
-        next_meta.snapshots = keep;
-        next_meta.latest_snapshot_id = new_id.clone();
-        next_meta.version = next_meta.version.saturating_add(1);
-        next_meta.updated_at = now.clone();
-        let meta_json = serde_json::to_vec(&next_meta)
-            .map_err(|e| AppError::SyncError(format!("meta 序列化失败: {}", e)))?;
-        self.store
-            .put(&self.meta_path(), meta_json, meta_etag.as_deref())
-            .await?;
-
-        // 清理超出保留数的旧快照（尽力而为）
-        for snapshot_id in removed {
-            let _ = self.store.delete(&self.snapshot_path(&snapshot_id)).await;
+        // meta CAS 冲突（另一设备刚 commit）时重拉远端状态重试一次，避免瞬态冲突进退避队列
+        let result = match self.commit_attempt(&pending_records, &attachments).await {
+            Err(error) if is_cas_conflict(&error) => {
+                log::info!("WebDAV meta CAS 冲突，重试 commit");
+                self.commit_attempt(&pending_records, &attachments).await
+            }
+            other => other,
+        };
+        if result.is_err() {
+            // 提交失败：记录放回缓冲，下次同步重试
+            self.pending_push.lock().await.extend(pending_records);
         }
-
-        Ok(CommitResult {
-            snapshot_id: new_id,
-            created_at: now,
-        })
+        result
     }
 
     async fn get_tokens(&self) -> (String, String) {
@@ -416,10 +503,12 @@ pub struct HttpWebDavStore {
 }
 
 impl HttpWebDavStore {
-    pub fn new(base_url: &str, username: &str, password: &str) -> Self {
+    /// accept_invalid_certs：自签证书场景跳过 TLS 校验（私有网络自担风险），默认 false。
+    pub fn new(base_url: &str, username: &str, password: &str, accept_invalid_certs: bool) -> Self {
         Self {
             client: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(120))
+                .danger_accept_invalid_certs(accept_invalid_certs)
                 .build()
                 .unwrap_or_default(),
             base_url: base_url.trim_end_matches('/').to_string(),
@@ -454,9 +543,7 @@ impl HttpWebDavStore {
         match resp.status().as_u16() {
             200 | 201 | 204 => Ok(()),
             409 => Err(AppError::SyncError("WebDAV PUT 409".to_string())),
-            412 => Err(AppError::SyncError(
-                "远端已被其他设备更新，请重新同步".to_string(),
-            )),
+            412 => Err(AppError::SyncError(CAS_CONFLICT_MSG.to_string())),
             401 | 403 => Err(AppError::SyncError(
                 "WebDAV 认证失败，请检查用户名与应用密码".to_string(),
             )),
@@ -641,6 +728,8 @@ mod tests {
     #[derive(Default)]
     struct MemoryStore {
         files: std::sync::Mutex<HashMap<String, (Vec<u8>, u64)>>,
+        /// 测试钩子：下一次带 If-Match 的 put 强制返回 CAS 冲突（模拟另一设备抢先 commit）。
+        fail_next_cas: std::sync::atomic::AtomicBool,
     }
 
     fn mem_etag(version: u64) -> String {
@@ -695,11 +784,15 @@ mod tests {
         ) -> Result<(), AppError> {
             let mut files = self.files.lock().unwrap();
             if let Some(etag) = if_match_etag {
+                if self
+                    .fail_next_cas
+                    .swap(false, std::sync::atomic::Ordering::SeqCst)
+                {
+                    return Err(AppError::SyncError(CAS_CONFLICT_MSG.to_string()));
+                }
                 let current = files.get(path).map(|(_, v)| mem_etag(*v));
                 if current.as_deref() != Some(etag) {
-                    return Err(AppError::SyncError(
-                        "远端已被其他设备更新，请重新同步".to_string(),
-                    ));
+                    return Err(AppError::SyncError(CAS_CONFLICT_MSG.to_string()));
                 }
             }
             let next = files.get(path).map(|(_, v)| v + 1).unwrap_or(1);
@@ -868,6 +961,72 @@ mod tests {
             .unwrap();
         let bytes = transport.download_attachment("att-1").await.unwrap();
         assert_eq!(bytes, vec![1, 2, 3]);
+    }
+
+    #[tokio::test]
+    async fn commit_without_changes_skips_reupload() {
+        let transport = WebDavSyncTransport::new(MemoryStore::default(), "qn");
+        transport
+            .push_records(vec![record("items", "item-1", false)])
+            .await
+            .unwrap();
+        let first = commit(&transport, 1).await;
+
+        let (meta_before, _) = transport.read_meta().await.unwrap();
+        let snapshot_files_before = {
+            let store_files = transport.store.files.lock().unwrap();
+            store_files
+                .keys()
+                .filter(|k| k.contains("snapshots/"))
+                .count()
+        };
+
+        // 无新推送、附件清单一致：再次 commit 应跳过快照上传与 meta 回写
+        let second = commit(&transport, 1).await;
+        assert_eq!(second.snapshot_id, first.snapshot_id);
+
+        let (meta_after, _) = transport.read_meta().await.unwrap();
+        assert_eq!(meta_after.version, meta_before.version, "meta 版本不应前进");
+        let snapshot_files_after = {
+            let store_files = transport.store.files.lock().unwrap();
+            store_files
+                .keys()
+                .filter(|k| k.contains("snapshots/"))
+                .count()
+        };
+        assert_eq!(
+            snapshot_files_after, snapshot_files_before,
+            "不应新增快照文件"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_retries_once_on_cas_conflict() {
+        let store = MemoryStore::default();
+        // 首次 commit 建好 meta 后，让下一次 meta 回写模拟 412 冲突
+        let transport = WebDavSyncTransport::new(store, "qn");
+        transport
+            .push_records(vec![record("items", "item-1", false)])
+            .await
+            .unwrap();
+        commit(&transport, 1).await;
+
+        transport
+            .push_records(vec![record("items", "item-2", false)])
+            .await
+            .unwrap();
+        transport
+            .store
+            .fail_next_cas
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        // CAS 冲突应自动重试一次并最终成功，而不是报错进退避队列
+        let result = commit(&transport, 2).await;
+        let (meta, _) = transport.read_meta().await.unwrap();
+        assert_eq!(meta.version, 2);
+        let pulled = transport.pull_records(None).await.unwrap();
+        assert!(pulled.records.iter().any(|r| r.record_id == "item-2"));
+        assert_eq!(pulled.snapshot_id, result.snapshot_id);
     }
 
     #[tokio::test]

@@ -19,6 +19,7 @@ import {
     cancelSyncConflicts,
     pauseSync as pauseSyncCommand,
     resumeSync as resumeSyncCommand,
+    getWebdavSyncConfig,
     type SyncConfig,
     type SyncState,
     type SyncResult,
@@ -26,6 +27,7 @@ import {
     type SyncDevice,
     type ConflictInfo,
     type ConflictResolutionChoice,
+    type WebdavSyncConfig,
 } from "../services/tauriCommands";
 import { useItemStore } from "./itemStore";
 import i18n from "../i18n";
@@ -65,8 +67,23 @@ function scheduleQueueRetry(nextRetryAt: string, triggerFn: () => Promise<void>)
     }, delay);
 }
 
+/**
+ * 自动同步的就绪条件：HTTP 后端要求已登录（authenticated）；
+ * WebDAV 后端要求 endpoint/用户名/密码三项配置齐全（密码配置与否由后端 keyring 标记提供）。
+ */
+function isAutoSyncReady(config: SyncConfig, webdav: WebdavSyncConfig | null): boolean {
+    if (config.backend === "webdav") {
+        return Boolean(
+            webdav && webdav.endpoint && webdav.username && webdav.password_configured,
+        );
+    }
+    return config.authenticated;
+}
+
 interface SyncStore {
     config: SyncConfig;
+    /** WebDAV 后端配置镜像（后端 SQLite + keyring）；HTTP 后端时为 null。 */
+    webdavConfig: WebdavSyncConfig | null;
     state: SyncState;
     history: SyncHistoryEntry[];
     historyTotal: number;
@@ -103,6 +120,9 @@ interface SyncStore {
     // 配置更新
     updateConfig: (partial: Partial<SyncConfig>) => Promise<void>;
 
+    // 刷新 WebDAV 配置镜像并重评估自动同步定时器（WebDAV 配置保存/清除密码后调用）
+    refreshWebdavConfig: () => Promise<void>;
+
     // 清除错误
     clearError: () => void;
 }
@@ -125,6 +145,7 @@ const DEFAULT_CONFIG: SyncConfig = {
 
 export const useSyncStore = create<SyncStore>((set, get) => ({
     config: { ...DEFAULT_CONFIG },
+    webdavConfig: null,
     state: {
         status: "idle",
         progress: null,
@@ -148,9 +169,16 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
         try {
             const config = await getSyncConfig();
             const state = await getSyncState();
+            if (config.backend === "webdav") {
+                try {
+                    set({ webdavConfig: await getWebdavSyncConfig() });
+                } catch {
+                    // 后端尚未注册 webdav 命令时忽略
+                }
+            }
             set({ config, state });
 
-            if (config.authenticated) {
+            if (config.authenticated && config.backend !== "webdav") {
                 await get().refreshDevices();
             }
 
@@ -179,7 +207,11 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
             }
 
             // 启动自动同步
-            if (config.enabled && config.authenticated && config.auto_sync) {
+            if (
+                config.enabled &&
+                config.auto_sync &&
+                isAutoSyncReady(config, get().webdavConfig)
+            ) {
                 startAutoSync(config.sync_interval_minutes, async () => {
                     try {
                         await get().triggerSync();
@@ -330,7 +362,11 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
             const state = await getSyncState();
             set({ state });
             const config = get().config;
-            if (config.enabled && config.authenticated && config.auto_sync) {
+            if (
+                config.enabled &&
+                config.auto_sync &&
+                isAutoSyncReady(config, get().webdavConfig)
+            ) {
                 startAutoSync(config.sync_interval_minutes, async () => {
                     try {
                         await get().triggerSync();
@@ -371,7 +407,7 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
     },
 
     refreshDevices: async () => {
-        if (!get().config.authenticated) {
+        if (get().config.backend === "webdav" || !get().config.authenticated) {
             set({ devices: [] });
             return;
         }
@@ -435,9 +471,48 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
             set({ error: String(e) });
         }
 
+        // 后端切换或配置保存后刷新 WebDAV 配置镜像
+        if (updated.backend === "webdav") {
+            try {
+                set({ webdavConfig: await getWebdavSyncConfig() });
+            } catch {
+                // 后端尚未注册 webdav 命令时忽略
+            }
+        } else {
+            set({ webdavConfig: null });
+        }
+
         // 更新自动同步定时器
-        if (updated.enabled && updated.authenticated && updated.auto_sync) {
+        if (
+            updated.enabled &&
+            updated.auto_sync &&
+            isAutoSyncReady(updated, get().webdavConfig)
+        ) {
             startAutoSync(updated.sync_interval_minutes, async () => {
+                try {
+                    await get().triggerSync();
+                } catch (e) {
+                    console.warn("Auto sync failed:", e);
+                }
+            });
+        } else {
+            stopAutoSync();
+        }
+    },
+
+    refreshWebdavConfig: async () => {
+        try {
+            set({ webdavConfig: await getWebdavSyncConfig() });
+        } catch {
+            // 后端尚未注册 webdav 命令时忽略
+        }
+        const config = get().config;
+        if (
+            config.enabled &&
+            config.auto_sync &&
+            isAutoSyncReady(config, get().webdavConfig)
+        ) {
+            startAutoSync(config.sync_interval_minutes, async () => {
                 try {
                     await get().triggerSync();
                 } catch (e) {

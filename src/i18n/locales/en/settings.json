@@ -50,7 +50,17 @@
     "embeddingRebuildConfirm": "Rebuild embeddings for all notes? This may take minutes for large libraries.",
     "embeddingRebuilt": "Indexed {{count}} notes",
     "embeddingMirror": "Download mirror (optional)",
-    "embeddingMirrorDesc": "Defaults to HuggingFace; use a mirror like https://hf-mirror.com if needed"
+    "embeddingMirrorDesc": "Defaults to HuggingFace; use a mirror like https://hf-mirror.com if needed",
+    "embeddingTopK": "Retrieval limit",
+    "embeddingTopKDesc": "Max related notes injected per question (1-20)",
+    "embeddingMinScore": "Similarity threshold",
+    "embeddingMinScoreDesc": "Notes below this vector similarity (0-0.99) are excluded; 0 disables filtering",
+    "embeddingBackfilled": "Auto-indexed {{count}} notes",
+    "embeddingImportBtn": "Import from folder",
+    "embeddingImportDesc": "Offline: pick a folder containing the model files (model.safetensors / tokenizer.json / config.json)",
+    "embeddingImported": "Model imported",
+    "embeddingCancelBtn": "Cancel",
+    "embeddingCancelled": "Cancelled; indexed {{count}} notes so far"
   },
   "appearance": {
     "description": "Theme, language, accent color, and window behavior",

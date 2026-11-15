@@ -96,4 +96,26 @@ aliases: [搜索, Search]
     await DocumentEditorPage.clickBack();
     await LibraryPage.closeReader();
   });
+  it("toggles the rag property to exclude a note from AI retrieval", async () => {
+    await LibraryPage.clickItem("收件箱笔记");
+    await LibraryPage.clickEdit();
+    await DocumentEditorPage.activateSidebarTab("properties");
+    const toggle = await $(DocumentEditorPage.propertyRag);
+    await browser.waitUntil(async () => await toggle.isDisplayed(), { timeout: 5000 });
+    expect(await toggle.getAttribute("aria-checked")).toBe("true");
+
+    await toggle.click();
+    await DocumentEditorPage.waitForSaved(3000);
+    let updated = await getItemById(inboxItem.id);
+    expect(updated.content).toContain("rag: false");
+
+    // 恢复参与：rag 字段应被移除
+    await toggle.click();
+    await DocumentEditorPage.waitForSaved(3000);
+    updated = await getItemById(inboxItem.id);
+    expect(updated.content).not.toContain("rag:");
+
+    await DocumentEditorPage.clickBack();
+    await LibraryPage.closeReader();
+  });
 });

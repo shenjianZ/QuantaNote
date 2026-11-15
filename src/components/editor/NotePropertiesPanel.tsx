@@ -90,7 +90,7 @@ export function NotePropertiesPanel({ properties, onChange, readOnly = false }: 
           <span className="mb-1 block">{t("common:noteProperties.aliases")}</span>
           <input
             id="doc-property-aliases"
-            className="h-9 w-full rounded-xl border border-[var(--line)] bg-[var(--field)] px-3 text-sm text-[var(--text)] outline-none transition-colors placeholder:text-[var(--muted)] focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-70"
+            className="h-9 w-full rounded-xl border border-[var(--line)] bg-[var(--field)] px-3 text-sm text-[var(--text)] outline-none transition-colors focus:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-70"
             type="text"
             value={aliasesText}
             placeholder={t("common:noteProperties.aliasesPlaceholder")}
@@ -106,6 +106,26 @@ export function NotePropertiesPanel({ properties, onChange, readOnly = false }: 
             data-testid="doc-property-aliases"
           />
         </label>
+        <div className="flex items-center justify-between rounded-xl bg-[var(--field)] px-3 py-2">
+          <div className="min-w-0">
+            <div className="text-xs text-[var(--text)]">{t("common:noteProperties.rag")}</div>
+            <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
+              {t("common:noteProperties.ragHint")}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={properties.ragEnabled}
+            aria-label={t("common:noteProperties.rag")}
+            disabled={readOnly}
+            data-testid="doc-property-rag"
+            className={`settings-switch relative shrink-0 rounded-full border border-[var(--line)] transition ${properties.ragEnabled ? "bg-[var(--accent)]" : "bg-[var(--field)]"} ${readOnly ? "cursor-not-allowed opacity-70" : ""}`}
+            onClick={() => onChange({ ragEnabled: !properties.ragEnabled })}
+          >
+            <span className={`absolute top-1 h-4 w-4 rounded-full bg-white shadow-sm transition ${properties.ragEnabled ? "left-6" : "left-1"}`} />
+          </button>
+        </div>
       </div>
     </section>
   );

@@ -41,3 +41,9 @@ src-tauri/gen/android/build
 
 # TUI project (separate)
 quantanote-tui/
+
+# E2E local tools (msedgedriver etc.)
+.e2e-tools/
+
+# Crash dumps
+bash.exe.stackdump

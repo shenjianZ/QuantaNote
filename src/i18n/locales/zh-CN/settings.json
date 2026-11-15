@@ -50,7 +50,17 @@
     "embeddingRebuildConfirm": "将为全部笔记重新生成向量索引，笔记较多时需要几分钟，确定继续？",
     "embeddingRebuilt": "已索引 {{count}} 篇笔记",
     "embeddingMirror": "下载镜像源（可选）",
-    "embeddingMirrorDesc": "默认从 HuggingFace 下载，国内网络可填镜像地址（如 https://hf-mirror.com）"
+    "embeddingMirrorDesc": "默认从 HuggingFace 下载，国内网络可填镜像地址（如 https://hf-mirror.com）",
+    "embeddingTopK": "检索命中上限",
+    "embeddingTopKDesc": "每次提问注入的相关笔记数量上限（1-20）",
+    "embeddingMinScore": "相似度阈值",
+    "embeddingMinScoreDesc": "低于该向量相似度（0-0.99）的笔记不注入，0 为不过滤",
+    "embeddingBackfilled": "已自动补建 {{count}} 篇笔记的向量索引",
+    "embeddingImportBtn": "从本地导入",
+    "embeddingImportDesc": "离线环境：选择已下载好模型文件（model.safetensors / tokenizer.json / config.json）的目录",
+    "embeddingImported": "模型导入成功",
+    "embeddingCancelBtn": "取消",
+    "embeddingCancelled": "已取消，本次共索引 {{count}} 篇笔记"
   },
   "appearance": {
     "description": "主题、语言、强调色与窗口行为",

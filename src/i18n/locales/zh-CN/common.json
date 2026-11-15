@@ -156,6 +156,8 @@
       "low": "低",
       "medium": "中",
       "high": "高"
-    }
+    },
+    "rag": "参与全库问答",
+    "ragHint": "关闭后本篇不会进入 AI 全库检索（frontmatter 标记 rag: false）"
   }
 }

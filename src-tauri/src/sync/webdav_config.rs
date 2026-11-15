@@ -21,6 +21,9 @@ pub struct WebdavSyncConfig {
     pub remote_dir: String,
     #[serde(default)]
     pub password_configured: bool,
+    /// 自建 NAS 等场景的自签 HTTPS 证书：开启后跳过证书校验（有中间人风险，仅建议私有网络使用）
+    #[serde(default)]
+    pub accept_invalid_certs: bool,
 }
 
 impl WebdavSyncConfig {

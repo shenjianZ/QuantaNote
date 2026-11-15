@@ -22,8 +22,33 @@ aliases:
       priority: "high",
       dueDate: "2026-09-12",
       aliases: ["搜索", "Search"],
+      ragEnabled: true,
     });
     expect(stripFrontmatter(content)).toBe("# 正文");
+  });
+
+  it("解析 rag 标记：多种否定了写法均视为排除", () => {
+    expect(parseNoteProperties("---\nrag: false\n---\n正文").ragEnabled).toBe(false);
+    expect(parseNoteProperties("---\nrag: \"false\"\n---\n正文").ragEnabled).toBe(false);
+    expect(parseNoteProperties("---\nrag: no\n---\n正文").ragEnabled).toBe(false);
+    expect(parseNoteProperties("---\nrag: PRIVATE\n---\n正文").ragEnabled).toBe(false);
+    expect(parseNoteProperties("---\nrag: true\n---\n正文").ragEnabled).toBe(true);
+    expect(parseNoteProperties("正文里出现 rag: false 不算").ragEnabled).toBe(true);
+  });
+
+  it("开关 rag 时写入与移除 rag 字段", () => {
+    const content = "---\nstatus: done\n---\n正文";
+    const excluded = updateNoteProperties(content, { ragEnabled: false });
+    expect(excluded).toBe(`---
+status: "done"
+rag: false
+---
+正文`);
+    // 恢复参与：rag 字段被移除而非写 true
+    expect(updateNoteProperties(excluded, { ragEnabled: true })).toBe(`---
+status: "done"
+---
+正文`);
   });
 
   it("不会把普通水平线误判为 Frontmatter", () => {

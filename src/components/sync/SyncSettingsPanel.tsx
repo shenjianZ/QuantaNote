@@ -175,7 +175,12 @@ export function SyncSettingsPanel({ showAccount = true }: SyncSettingsPanelProps
                 <Select
                     className="w-36"
                     value={isWebdav ? "webdav" : "http"}
-                    onChange={(value) => updateConfig({ backend: value })}
+                    onChange={(value) => {
+                        if ((value === "webdav") === isWebdav) return;
+                        // 两种后端共用同一同步基线：切换后将从新远端全量对比合并，先让用户知情
+                        if (!window.confirm(t("backendSwitchConfirm"))) return;
+                        updateConfig({ backend: value });
+                    }}
                     options={[
                         { value: "http", label: t("backendHttp") },
                         { value: "webdav", label: t("backendWebdav") },

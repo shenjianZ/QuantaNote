@@ -17,6 +17,7 @@ import {
   type AiChatSession,
   type AiChatStreamEvent,
 } from "../services/tauriCommands";
+import { useSettingsStore } from "./settingsStore";
 
 /** 输入框“引用其他笔记”的条目（会话内存级） */
 export interface ChatNoteRef {
@@ -46,6 +47,8 @@ interface AiChatState {
   stopped: boolean;
   /** 本次回答的全库检索命中（Retrieved 事件，发送新问题时清空） */
   retrievedNotes: AiChatRetrievedNote[];
+  /** 全库检索未命中/失败提示（RetrievalMissed 事件；null = 无提示） */
+  retrievalMissed: { failed: boolean } | null;
   error: string | null;
   load: (itemId: string) => Promise<void>;
   switchSession: (sessionId: string) => Promise<void>;
@@ -94,7 +97,9 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
         stopped: false,
       }));
     } else if (event.type === "retrieved") {
-      set({ retrievedNotes: event.notes });
+      set({ retrievedNotes: event.notes, retrievalMissed: null });
+    } else if (event.type === "retrieval_missed") {
+      set({ retrievalMissed: { failed: event.failed } });
     } else if (event.type === "chunk") {
       set((state) => (state.stopped ? state : { streamingDraft: state.streamingDraft + event.delta }));
     } else if (event.type === "done") {
@@ -121,6 +126,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
     streamingDraft: "",
     stopped: false,
     retrievedNotes: [],
+    retrievalMissed: null,
     error: null,
 
     load: async (itemId) => {
@@ -241,13 +247,16 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
       if (!sessionId || get().generating) return;
       const epoch = ++streamEpoch;
       const noteRefs = get().noteRefs;
-      set({ generating: true, error: null, streamingDraft: "", stopped: false, retrievedNotes: [] });
+      set({ generating: true, error: null, streamingDraft: "", stopped: false, retrievedNotes: [], retrievalMissed: null });
+      const ragSettings = useSettingsStore.getState().settings;
       try {
         await sendAiChatMessage(sessionId, title, content, question, (event) => handleStreamEvent(event, epoch), {
           model: model || undefined,
           extraNotes: toExtraNotes(noteRefs),
           useRag: rag?.useRag ?? false,
           itemId: rag?.itemId,
+          ragTopK: rag?.useRag ? ragSettings.aiRagTopK : undefined,
+          ragMinScore: rag?.useRag ? ragSettings.aiRagMinScore : undefined,
         });
         if (epoch === streamEpoch) {
           set({ generating: false });

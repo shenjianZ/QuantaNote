@@ -16,6 +16,8 @@ struct EmbeddingProgress {
     filename: String,
     current: usize,
     total: usize,
+    /// phase=done 时标记本次批量索引是否被用户取消
+    cancelled: bool,
 }
 
 #[tauri::command]
@@ -35,6 +37,7 @@ pub async fn download_embedding_model(
             filename: String::new(),
             current: 0,
             total: 0,
+            cancelled: false,
         },
     );
     let result = embedding_service::download_model(mirror, |filename, downloaded, total| {
@@ -45,6 +48,7 @@ pub async fn download_embedding_model(
                 filename: filename.to_string(),
                 current: downloaded as usize,
                 total: total as usize,
+                cancelled: false,
             },
         );
     })
@@ -64,6 +68,7 @@ pub async fn download_embedding_model(
                 filename: String::new(),
                 current: 1,
                 total: 1,
+                cancelled: false,
             },
         );
     }
@@ -71,10 +76,13 @@ pub async fn download_embedding_model(
 }
 
 #[tauri::command]
-pub async fn rebuild_embeddings(db: State<'_, DbState>, app: AppHandle) -> Result<usize, AppError> {
+pub async fn rebuild_embeddings(
+    db: State<'_, DbState>,
+    app: AppHandle,
+) -> Result<embedding_service::IndexRunOutcome, AppError> {
     let db_handle = db.inner().clone();
     let emitter = app.clone();
-    let indexed = tokio::task::spawn_blocking(move || {
+    let outcome = tokio::task::spawn_blocking(move || {
         embedding_service::rebuild_all_blocking(&db_handle, |current, total| {
             let _ = emitter.emit(
                 PROGRESS_EVENT,
@@ -83,6 +91,7 @@ pub async fn rebuild_embeddings(db: State<'_, DbState>, app: AppHandle) -> Resul
                     filename: String::new(),
                     current,
                     total,
+                    cancelled: false,
                 },
             );
         })
@@ -95,11 +104,76 @@ pub async fn rebuild_embeddings(db: State<'_, DbState>, app: AppHandle) -> Resul
         EmbeddingProgress {
             phase: "done".to_string(),
             filename: String::new(),
-            current: indexed,
-            total: indexed,
+            current: outcome.indexed,
+            total: outcome.indexed,
+            cancelled: outcome.cancelled,
         },
     );
-    Ok(indexed)
+    Ok(outcome)
+}
+
+/// 差量补建：为开启 RAG 前或模型缺失期间创建/编辑的笔记补齐向量。
+/// 由前端在 RAG 开启、模型下载完成后调用；模型未就绪时返回 indexed=0。
+#[tauri::command]
+pub async fn ensure_embedding_index(
+    db: State<'_, DbState>,
+    app: AppHandle,
+) -> Result<embedding_service::IndexRunOutcome, AppError> {
+    let db_handle = db.inner().clone();
+    let emitter = app.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        embedding_service::reindex_missing_blocking(&db_handle, |current, total| {
+            if current % 10 == 0 || current == total {
+                let _ = emitter.emit(
+                    PROGRESS_EVENT,
+                    EmbeddingProgress {
+                        phase: "indexing".to_string(),
+                        filename: String::new(),
+                        current,
+                        total,
+                        cancelled: false,
+                    },
+                );
+            }
+        })
+    })
+    .await
+    .map_err(|e| AppError::SyncError(e.to_string()))??;
+
+    if outcome.indexed > 0 {
+        let _ = app.emit(
+            PROGRESS_EVENT,
+            EmbeddingProgress {
+                phase: "done".to_string(),
+                filename: String::new(),
+                current: outcome.indexed,
+                total: outcome.indexed,
+                cancelled: outcome.cancelled,
+            },
+        );
+    }
+    Ok(outcome)
+}
+
+/// 取消正在进行的批量索引（全量重建或差量补建）。
+#[tauri::command]
+pub fn cancel_embedding_rebuild() {
+    embedding_service::request_cancel_indexing();
+}
+
+/// 从本地目录导入 embedding 模型文件（离线环境使用）。
+#[tauri::command]
+pub async fn import_embedding_model_from_dir(source_dir: String) -> Result<(), AppError> {
+    // 复制 + 加载都可能耗时，放 blocking 线程
+    tokio::task::spawn_blocking(move || {
+        embedding_service::import_model_from_dir(&source_dir)?;
+        if let Err(error) = embedding_service::load_runtime() {
+            log::warn!("导入的模型加载失败: {}", error);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| AppError::SyncError(e.to_string()))?
 }
 
 /// 单篇笔记重建索引（前端在保存后触发，仅当全库问答开启且模型就绪）。

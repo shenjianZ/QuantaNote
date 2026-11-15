@@ -225,6 +225,7 @@ export interface AiChatSummary {
 export type AiChatStreamEvent =
     | { type: "user_message"; message: AiChatMessage }
     | { type: "retrieved"; notes: AiChatRetrievedNote[] }
+    | { type: "retrieval_missed"; failed: boolean }
     | { type: "chunk"; delta: string }
     | { type: "done"; message: AiChatMessage }
     | { type: "compressed"; summary: string; summarizedUntil: string };
@@ -297,12 +298,33 @@ export async function downloadEmbeddingModel(mirror?: string) {
     return invoke<void>("download_embedding_model", { mirror: mirror ?? null });
 }
 
+/** 批量索引结果：已索引笔记数与是否被用户取消。 */
+export interface EmbeddingIndexOutcome {
+    indexed: number;
+    cancelled: boolean;
+}
+
 export async function rebuildEmbeddings() {
-    return invoke<number>("rebuild_embeddings");
+    return invoke<EmbeddingIndexOutcome>("rebuild_embeddings");
 }
 
 export async function reindexItemEmbedding(itemId: string) {
     return invoke<void>("reindex_item_embedding", { itemId });
+}
+
+/** 差量补建缺失向量（RAG 开启/模型下载完成后调用；模型未就绪时返回 indexed=0）。 */
+export async function ensureEmbeddingIndex() {
+    return invoke<EmbeddingIndexOutcome>("ensure_embedding_index");
+}
+
+/** 取消正在进行的批量索引。 */
+export async function cancelEmbeddingRebuild() {
+    return invoke<void>("cancel_embedding_rebuild");
+}
+
+/** 从本地目录导入 embedding 模型文件（离线环境使用）。 */
+export async function importEmbeddingModelFromDir(sourceDir: string) {
+    return invoke<void>("import_embedding_model_from_dir", { sourceDir });
 }
 
 export async function sendAiChatMessage(
@@ -311,7 +333,14 @@ export async function sendAiChatMessage(
     content: string,
     question: string,
     onEvent: (event: AiChatStreamEvent) => void,
-    options?: { model?: string; extraNotes?: AiChatExtraNote[]; useRag?: boolean; itemId?: string },
+    options?: {
+        model?: string;
+        extraNotes?: AiChatExtraNote[];
+        useRag?: boolean;
+        itemId?: string;
+        ragTopK?: number;
+        ragMinScore?: number;
+    },
 ) {
     const channel = new Channel<AiChatStreamEvent>();
     channel.onmessage = onEvent;
@@ -324,6 +353,8 @@ export async function sendAiChatMessage(
         extraNotes: options?.extraNotes ?? [],
         useRag: options?.useRag ?? false,
         itemId: options?.itemId ?? null,
+        ragTopK: options?.ragTopK ?? null,
+        ragMinScore: options?.ragMinScore ?? null,
         onEvent: channel,
     });
 }
@@ -762,6 +793,18 @@ export async function exportMarkdownZipToDefault(options: MarkdownExportOptions)
     }});
 }
 
+/** 批量导出所选笔记为 Markdown ZIP（含附件；回收站笔记自动排除）。 */
+export async function exportSelectedMarkdownZip(itemIds: string[], path: string, options: MarkdownExportOptions) {
+    return invoke<MarkdownExportSummary>("export_selected_markdown_zip", {
+        itemIds,
+        path,
+        options: {
+            include_frontmatter: options.includeFrontmatter,
+            include_attachments: options.includeAttachments,
+        },
+    });
+}
+
 // Auto backup
 export interface RemoteBackupConfig {
     enabled: boolean;
@@ -878,6 +921,8 @@ export interface WebdavSyncConfig {
     username: string;
     remote_dir: string;
     password_configured: boolean;
+    /** 自签 HTTPS 证书：跳过 TLS 校验（仅建议私有网络使用） */
+    accept_invalid_certs?: boolean;
 }
 
 export async function getWebdavSyncConfig() {

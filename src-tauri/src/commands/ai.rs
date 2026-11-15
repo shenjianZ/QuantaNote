@@ -65,6 +65,10 @@ pub enum ChatStreamEvent {
     Retrieved {
         notes: Vec<crate::services::retrieval_service::RetrievedNote>,
     },
+    /// 全库检索未命中或失败（回答继续，仅用当前笔记上下文；前端展示轻提示）
+    RetrievalMissed {
+        failed: bool,
+    },
     Chunk {
         delta: String,
     },
@@ -361,6 +365,9 @@ pub async fn send_ai_chat_message(
     extra_notes: Option<Vec<ExtraNoteArg>>,
     use_rag: Option<bool>,
     item_id: Option<String>,
+    // RAG 检索参数：命中条数上限与向量相似度阈值（0 = 不过滤），空则用默认值。
+    rag_top_k: Option<usize>,
+    rag_min_score: Option<f32>,
     on_event: Channel<ChatStreamEvent>,
 ) -> Result<(), AppError> {
     let question = question.trim().to_string();
@@ -385,15 +392,19 @@ pub async fn send_ai_chat_message(
             }
         };
 
-    // 全库检索（向量+关键词混合）：命中笔记先推送预览事件，再并入引用注入
+    // 全库检索（向量+关键词混合）：命中笔记先推送预览事件，再并入引用注入；
+    // 未命中/失败也推送事件，让用户能区分"没找到"与"功能没生效"
     let mut extra_notes = extra_notes.unwrap_or_default();
     if use_rag.unwrap_or(false) {
+        let top_k = rag_top_k.unwrap_or(5).clamp(1, 20);
+        let min_score = rag_min_score.unwrap_or(0.0).clamp(0.0, 0.99);
         match tokio::task::block_in_place(|| {
             crate::services::retrieval_service::retrieve(
                 &db,
                 &question,
                 item_id.as_deref().or(Some("")),
-                5,
+                top_k,
+                min_score,
             )
         }) {
             Ok(retrieved) if !retrieved.is_empty() => {
@@ -409,9 +420,12 @@ pub async fn send_ai_chat_message(
                     });
                 }
             }
-            Ok(_) => {}
+            Ok(_) => {
+                let _ = on_event.send(ChatStreamEvent::RetrievalMissed { failed: false });
+            }
             Err(error) => {
                 log::warn!("全库检索失败（已降级为仅当前笔记上下文）: {}", error);
+                let _ = on_event.send(ChatStreamEvent::RetrievalMissed { failed: true });
             }
         }
     }

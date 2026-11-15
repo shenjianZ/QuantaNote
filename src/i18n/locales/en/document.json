@@ -100,6 +100,8 @@
     "findingRelated": "Finding related notes…",
     "noRelated": "No related notes found",
     "retrievedBanner": "Retrieved {{count}} related notes",
+    "retrievalEmpty": "No related notes found; this reply cites none",
+    "retrievalFailed": "Full-library retrieval failed; this reply uses current context only",
     "ragToggle": "Search all notes",
     "ragOn": "On",
     "ragOff": "Off"
@@ -128,6 +130,7 @@
     "menuHtml": "Export HTML page",
     "menuImage": "Export image (PNG)",
     "menuPdf": "Export PDF",
-    "pdfWorking": "Generating PDF…"
+    "pdfWorking": "Generating PDF…",
+    "mdAttachmentsExported": "Exported {{count}} attachments to the _assets folder"
   }
 }

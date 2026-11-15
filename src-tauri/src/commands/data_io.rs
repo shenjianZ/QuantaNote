@@ -79,7 +79,23 @@ pub async fn export_markdown_zip(
     // 大库导出含大量 IO/压缩，放 blocking 线程池避免冻结 UI（同步命令默认在主线程执行）
     let db_handle = db.inner().clone();
     tokio::task::spawn_blocking(move || {
-        markdown_io_service::export_markdown_zip(&db_handle, &path, &options)
+        markdown_io_service::export_markdown_zip(&db_handle, &path, &options, None)
+    })
+    .await
+    .map_err(|e| AppError::SyncError(e.to_string()))?
+}
+
+/// 批量导出所选笔记为 Markdown ZIP（含附件，回收站笔记自动排除）。
+#[tauri::command]
+pub async fn export_selected_markdown_zip(
+    item_ids: Vec<String>,
+    path: String,
+    options: MarkdownExportOptions,
+    db: State<'_, DbState>,
+) -> Result<MarkdownExportSummary, AppError> {
+    let db_handle = db.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        markdown_io_service::export_markdown_zip(&db_handle, &path, &options, Some(&item_ids))
     })
     .await
     .map_err(|e| AppError::SyncError(e.to_string()))?
@@ -109,6 +125,27 @@ pub async fn export_note_pdf(
     let db_handle = db.inner().clone();
     tokio::task::spawn_blocking(move || {
         crate::services::pdf_service::export_note_pdf_blocking(&db_handle, &item_id, &path)
+    })
+    .await
+    .map_err(|e| AppError::SyncError(e.to_string()))?
+}
+
+/// 单篇笔记导出 Markdown：附件复制到 <md 同名>_assets/ 并重写引用（blocking 线程执行）。
+#[tauri::command]
+pub async fn export_note_markdown(
+    item_id: String,
+    path: String,
+    include_frontmatter: Option<bool>,
+    db: State<'_, DbState>,
+) -> Result<markdown_io_service::MarkdownExportSummary, AppError> {
+    let db_handle = db.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        markdown_io_service::export_note_markdown(
+            &db_handle,
+            &item_id,
+            &path,
+            include_frontmatter.unwrap_or(true),
+        )
     })
     .await
     .map_err(|e| AppError::SyncError(e.to_string()))?
