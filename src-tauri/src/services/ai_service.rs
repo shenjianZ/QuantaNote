@@ -7,8 +7,6 @@ use crate::error::AppError;
 use crate::utils::paths;
 
 const CONFIG_FILENAME: &str = "ai_config.json";
-const AI_CREDENTIAL_SERVICE: &str = "QuantaNote/ai-summary";
-const AI_CREDENTIAL_ACCOUNT: &str = "api-key";
 const MAX_MODEL_CHARS: usize = 200;
 const MAX_PROMPT_CONTENT_CHARS: usize = 12_000;
 const MAX_SUMMARY_CHARS: usize = 2_000;
@@ -30,7 +28,7 @@ impl Default for AiConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            endpoint: "https://api.openai.com/v1/chat/completions".to_string(),
+            endpoint: String::new(),
             model: "gpt-4o-mini".to_string(),
             api_key_configured: false,
         }
@@ -70,52 +68,26 @@ fn config_path() -> std::path::PathBuf {
     paths::quantanote_dir().join(CONFIG_FILENAME)
 }
 
-fn credential_entry() -> Result<keyring::Entry, AppError> {
-    keyring::Entry::new(AI_CREDENTIAL_SERVICE, AI_CREDENTIAL_ACCOUNT)
-        .map_err(|error| AppError::Io(format!("创建 AI 凭据项失败: {}", error)))
-}
-
 fn api_key_configured() -> bool {
-    credential_entry()
-        .and_then(|entry| {
-            entry
-                .get_password()
-                .map_err(|error| AppError::Io(error.to_string()))
-        })
-        .map(|key| !key.trim().is_empty())
-        .unwrap_or(false)
+    load_api_key().ok().flatten().is_some()
 }
 
 fn load_api_key() -> Result<Option<String>, AppError> {
-    let entry = credential_entry()?;
-    match entry.get_password() {
-        Ok(key) if !key.trim().is_empty() => Ok(Some(key)),
-        Ok(_) | Err(_) => Ok(None),
-    }
+    crate::services::ai_keys::active_key()
 }
 
 pub fn save_api_key(api_key: String) -> Result<(), AppError> {
-    let api_key = api_key.trim();
-    if api_key.is_empty() {
-        return Err(AppError::Validation("AI API Key 不能为空".to_string()));
-    }
-    credential_entry()?
-        .set_password(api_key)
-        .map_err(|error| AppError::Io(format!("写入 AI 凭据库失败: {}", error)))
+    crate::services::ai_keys::replace_active(api_key)
 }
 
 pub fn clear_api_key() -> Result<(), AppError> {
-    let entry = credential_entry()?;
-    match entry.delete_credential() {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            log::debug!("AI API Key 不存在或已清除: {}", error);
-            Ok(())
-        }
-    }
+    crate::services::ai_keys::clear_active()
 }
 
 fn validate_config(config: &AiConfig) -> Result<(), AppError> {
+    if config.endpoint.trim().is_empty() {
+        return Err(AppError::Validation("请先配置 AI 接口地址".to_string()));
+    }
     let endpoint = reqwest::Url::parse(config.endpoint.trim())
         .map_err(|_| AppError::Validation("AI 接口地址无效".to_string()))?;
     if !matches!(endpoint.scheme(), "http" | "https") || endpoint.host_str().is_none() {
@@ -128,7 +100,11 @@ fn validate_config(config: &AiConfig) -> Result<(), AppError> {
             "AI 接口地址不能包含查询参数或片段".to_string(),
         ));
     }
-    let model = config.model.trim();
+    validate_model(&config.model)
+}
+
+fn validate_model(model: &str) -> Result<(), AppError> {
+    let model = model.trim();
     if model.is_empty()
         || model.chars().count() > MAX_MODEL_CHARS
         || model.chars().any(char::is_control)
@@ -163,7 +139,7 @@ pub fn load_config() -> AiConfig {
 }
 
 pub fn save_config(config: &AiConfig) -> Result<(), AppError> {
-    validate_config(config)?;
+    validate_saved_config(config)?;
     let dir = paths::quantanote_dir();
     std::fs::create_dir_all(&dir).map_err(|error| AppError::Io(error.to_string()))?;
     let mut persisted = config.clone();
@@ -171,6 +147,14 @@ pub fn save_config(config: &AiConfig) -> Result<(), AppError> {
     let json = serde_json::to_string_pretty(&persisted)
         .map_err(|error| AppError::Io(error.to_string()))?;
     std::fs::write(config_path(), json).map_err(|error| AppError::Io(error.to_string()))
+}
+
+fn validate_saved_config(config: &AiConfig) -> Result<(), AppError> {
+    if config.endpoint.trim().is_empty() {
+        validate_model(&config.model)
+    } else {
+        validate_config(config)
+    }
 }
 
 fn truncate_for_prompt(value: &str, max_chars: usize) -> String {
@@ -1024,7 +1008,19 @@ mod tests {
         let config = AiConfig::default();
         assert!(!config.enabled);
         assert!(!config.api_key_configured);
-        assert!(config.endpoint.starts_with("https://"));
+        assert!(config.endpoint.is_empty());
+        assert!(validate_saved_config(&config).is_ok());
+        assert!(validate_config(&config).is_err());
+        let mut enabled = config.clone();
+        enabled.enabled = true;
+        assert!(validate_saved_config(&enabled).is_ok());
+        assert!(validate_config(&enabled).is_err());
+        let saved = serde_json::to_string(&config).unwrap();
+        let restored: AiConfig = serde_json::from_str(&saved).unwrap();
+        assert!(restored.endpoint.is_empty());
+        let existing: AiConfig =
+            serde_json::from_str(r#"{"endpoint":"https://example.com/v1"}"#).unwrap();
+        assert_eq!(existing.endpoint, "https://example.com/v1");
     }
 
     #[test]
@@ -1039,6 +1035,8 @@ mod tests {
         config.endpoint = "https://example.com/chat".to_string();
         config.model = "".to_string();
         assert!(validate_config(&config).is_err());
+        config.endpoint.clear();
+        assert!(validate_saved_config(&config).is_err());
     }
 
     #[test]

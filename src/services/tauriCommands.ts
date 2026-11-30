@@ -81,6 +81,11 @@ export async function getItems(
     });
 }
 
+/** 全库（非回收站）条目总数。 */
+export async function getItemCount() {
+    return invoke<number>("get_item_count");
+}
+
 export async function getItem(id: string) {
     return invoke("get_item", { id });
 }
@@ -159,6 +164,12 @@ export async function clearAiApiKey() {
     return invoke("clear_ai_api_key");
 }
 
+export interface AiApiKeyInfo { id: string; name: string; active: boolean }
+export function listAiApiKeys() { return invoke<AiApiKeyInfo[]>("list_ai_api_keys"); }
+export function addAiApiKey(name: string, apiKey: string) { return invoke<void>("add_ai_api_key", { name, apiKey }); }
+export function selectAiApiKey(id: string) { return invoke<void>("select_ai_api_key", { id }); }
+export function deleteAiApiKey(id: string) { return invoke<void>("delete_ai_api_key", { id }); }
+
 export async function generateAiSummary(title: string, content: string) {
     return invoke<string>("generate_ai_summary", { title, content });
 }
@@ -196,6 +207,8 @@ export interface AiChatRetrievedNote {
     snippet: string;
     source: "vector" | "keyword" | "hybrid";
     refIndex: number;
+    /** 向量余弦相似度（0~1）；纯关键词命中为 null */
+    similarity?: number | null;
 }
 
 export interface AiChatSession {
@@ -284,6 +297,7 @@ export async function compressAiChatMessages(sessionId: string) {
 export interface EmbeddingStatus {
     modelDownloaded: boolean;
     runtimeReady: boolean;
+    indexing?: boolean;
     indexedItems: number;
     chunkCount: number;
     modelId: string;
@@ -294,14 +308,45 @@ export async function getEmbeddingStatus() {
     return invoke<EmbeddingStatus>("get_embedding_status");
 }
 
+/** 单篇笔记的向量索引详情。 */
+export interface EmbeddingItemDetail {
+    item_id: string;
+    title: string;
+    /** 向量块数；0 = 未索引 */
+    chunk_count: number;
+    /** 最后一次索引时间；空 = 未索引 */
+    last_indexed_at: string;
+    /** frontmatter rag:false 被排除出全库问答 */
+    rag_disabled: boolean;
+}
+
+export interface EmbeddingIndexDetail {
+    items: EmbeddingItemDetail[];
+    indexed_count: number;
+    missing_count: number;
+    excluded_count: number;
+    total_chunks: number;
+}
+
+export async function getEmbeddingIndexDetail() {
+    return invoke<EmbeddingIndexDetail>("get_embedding_index_detail");
+}
+
 export async function downloadEmbeddingModel(mirror?: string) {
     return invoke<void>("download_embedding_model", { mirror: mirror ?? null });
 }
 
-/** 批量索引结果：已索引笔记数与是否被用户取消。 */
+/** 批量索引结果：已索引笔记数、是否被取消、失败（跳过）数。 */
 export interface EmbeddingIndexOutcome {
     indexed: number;
     cancelled: boolean;
+    /** 索引失败（跳过）的笔记数，失败详情见应用日志 */
+    failed?: number;
+}
+
+/** 取消正在进行的模型下载（.part 已落盘，重新下载自动续传）。 */
+export async function cancelEmbeddingDownload() {
+    return invoke<boolean>("cancel_embedding_download");
 }
 
 export async function rebuildEmbeddings() {
@@ -850,16 +895,16 @@ export async function getAutoBackupConfig() {
     return invoke<AutoBackupConfig>("get_auto_backup_config");
 }
 
-export async function updateAutoBackupConfig(config: AutoBackupConfig) {
-    return invoke("update_auto_backup_config", { config });
+export function updateAutoBackupConfig(config: AutoBackupConfig) {
+    return queueSettingsOperation(() => invoke("update_auto_backup_config", { config }));
 }
 
-export async function saveRemoteBackupPassword(password: string) {
-    return invoke("save_remote_backup_password", { password });
+export function saveRemoteBackupPassword(password: string) {
+    return queueSettingsOperation(() => invoke("save_remote_backup_password", { password }));
 }
 
-export async function clearRemoteBackupPassword() {
-    return invoke("clear_remote_backup_password");
+export function clearRemoteBackupPassword() {
+    return queueSettingsOperation(() => invoke("clear_remote_backup_password"));
 }
 
 export async function testRemoteBackup() {
@@ -887,12 +932,20 @@ export async function verifyBackup(filename: string) {
 }
 
 // Settings (SQLite-backed)
-export async function loadAllSettings() {
-    return invoke<Record<string, string>>("load_all_settings");
+// 同一窗口内保持调用顺序，避免后台线程的调度顺序覆盖较新的设置。
+let settingsQueue: Promise<void> = Promise.resolve();
+function queueSettingsOperation<T>(operation: () => Promise<T>): Promise<T> {
+    const result = settingsQueue.then(operation);
+    settingsQueue = result.then(() => undefined, () => undefined);
+    return result;
 }
 
-export async function saveSettings(settings: Record<string, string>) {
-    return invoke("save_settings", { settings });
+export function loadAllSettings() {
+    return queueSettingsOperation(() => invoke<Record<string, string>>("load_all_settings"));
+}
+
+export function saveSettings(settings: Record<string, string>) {
+    return queueSettingsOperation(() => invoke("save_settings", { settings }));
 }
 
 // Sync types
@@ -943,6 +996,16 @@ export async function clearWebdavSyncPassword() {
 
 export async function testWebdavSyncConnection() {
     return invoke<boolean>("test_webdav_sync_connection");
+}
+
+/** WebDAV 远端快照历史条目（简化版）。 */
+export interface WebdavSnapshotEntry {
+    snapshot_id: string;
+    created_at: string;
+}
+
+export async function getWebdavSyncSnapshots() {
+    return invoke<WebdavSnapshotEntry[]>("get_webdav_sync_snapshots");
 }
 
 export interface SyncState {

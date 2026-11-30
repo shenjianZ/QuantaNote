@@ -15,8 +15,17 @@ export async function waitForClickable(selector, timeout = 5000) {
 }
 
 export async function waitForHidden(selector, timeout = 5000) {
-  const el = await $(selector);
-  await el.waitForDisplayed({ timeout, reverse: true });
+  // 不用 waitForDisplayed({reverse:true})：wdio v9 对“从未存在”的元素会误报
+  // “still displayed”（幻影元素，见 backup-manager 空态用例）。改为显式判断：
+  // 不存在即视为隐藏，存在再看是否显示。
+  await browser.waitUntil(
+    async () => {
+      const el = await $(selector);
+      if (!(await el.isExisting())) return true;
+      return !(await el.isDisplayed());
+    },
+    { timeout, timeoutMsg: `element (${selector}) still displayed after ${timeout}ms` },
+  );
 }
 
 export async function waitForText(selector, text, timeout = 5000) {

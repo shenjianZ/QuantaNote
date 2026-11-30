@@ -1,6 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+// eslint-disable-next-line import/no-webpack-loader-syntax
+import katexCssRaw from "katex/dist/katex.min.css?raw";
 import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -203,6 +205,23 @@ export async function buildNoteHtmlDocument(options: BuildNoteHtmlOptions): Prom
       if (!language && !raw.includes("\n")) {
         return createElement("code", { className }, children);
       }
+      // 图表（mermaid/flowchart）依赖 JS 渲染，静态 HTML 无法执行：输出提示 + 原文
+      if (language === "mermaid" || language === "flowchart") {
+        return createElement(
+          "div",
+          { className: "qn-diagram-note" },
+          createElement(
+            "p",
+            { style: { color: "#6b7280", fontStyle: "italic", margin: "0 0 6px" } },
+            "📌 图表（" + language + "）在导出的 HTML 中不渲染，源码保留如下",
+          ),
+          createElement(
+            "pre",
+            null,
+            createElement("code", { className: `language-${language}` }, raw),
+          ),
+        );
+      }
       const html = highlightToHtml(raw, language);
       return createElement(
         "pre",
@@ -241,13 +260,17 @@ export async function buildNoteHtmlDocument(options: BuildNoteHtmlOptions): Prom
   });
   const footer = lang === "en_US" ? "Exported from QuantaNote" : "由 QuantaNote 导出";
 
+  // KaTeX 样式内嵌（离线可打开）；CSS 内的相对字体路径改为 CDN 绝对路径：
+  // 在线时字体正常加载，离线时公式结构与排版仍完整（仅个别大符号字体缺失）
+  const katexCss = katexCssRaw.replace(/url\((['"]?)fonts\//g, "url($1https://cdn.jsdelivr.net/npm/katex@0.18.4/dist/fonts/");
+
   return `<!DOCTYPE html>
 <html lang="${lang === "en_US" ? "en" : "zh-CN"}">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.18.4/dist/katex.min.css">
+<style>${katexCss}</style>
 <style>${EXPORT_CSS}</style>
 </head>
 <body>

@@ -36,14 +36,14 @@ interface ExportContext {
 function toast(kind: "success" | "error", path?: string, error?: unknown) {
   const store = useToastStore.getState();
   if (kind === "success") {
-    store.addToast("success", i18n.t("common:toast.exportSuccess"));
+    store.addToast("success", i18n.t("document:export.success"));
     if (path) store.addToast("info", path);
   } else {
     // 透传后端具体失败原因（路径无效/磁盘错误/排版失败等），避免笼统的"导出失败"
     const reason = error === undefined ? "" : String(error).replace(/^Error:?\s*/i, "").trim();
     store.addToast(
       "error",
-      reason ? `${i18n.t("common:toast.exportFailed")}: ${reason}` : i18n.t("common:toast.exportFailed"),
+      reason ? `${i18n.t("document:export.failed")}: ${reason}` : i18n.t("document:export.failed"),
     );
   }
 }
@@ -201,8 +201,14 @@ async function renderExportCardToCanvas(options: ExportContext): Promise<HTMLCan
 
     const cardElement = host.firstElementChild as HTMLElement | null;
     if (!cardElement) throw new Error("export card not rendered");
+    // 超长笔记保护：canvas 高度存在浏览器上限（Chromium ~16384px / 面积上限），
+    // 超过时按比例降采样，避免产出被静默截断的长图
+    const PREFERRED_SCALE = 2;
+    const MAX_CANVAS_HEIGHT = 16000;
+    const contentHeight = Math.max(cardElement.scrollHeight, cardElement.offsetHeight);
+    const scale = Math.max(1, Math.min(PREFERRED_SCALE, MAX_CANVAS_HEIGHT / (contentHeight * PREFERRED_SCALE)));
     return await html2canvas(cardElement, {
-      scale: 2,
+      scale,
       backgroundColor: "#ffffff",
       logging: false,
       useCORS: true,

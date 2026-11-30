@@ -7,7 +7,8 @@
     "ai": "AI 服务",
     "data": "数据与备份",
     "sync": "同步",
-    "about": "关于"
+    "about": "关于",
+    "knowledge": "知识库"
   },
   "editor": {
     "description": "内容宽度、侧栏面板与字体等编辑体验设置"
@@ -30,6 +31,14 @@
     "testConnection": "测试连接",
     "testSuccess": "连接成功，模型列表可用",
     "apiKeyTitle": "API 密钥管理",
+    "apiKeyEmpty": "尚未添加密钥",
+    "apiKeyLegacy": "原有密钥",
+    "apiKeyActive": "正在使用",
+    "apiKeySelect": "切换使用",
+    "apiKeyName": "密钥名称（可选）",
+    "apiKeyDefaultName": "密钥 {{count}}",
+    "apiKeyAdd": "添加密钥",
+    "apiKeyDeleteConfirm": "确定删除密钥「{{name}}」吗？",
     "apiKeyStatus": "密钥状态",
     "apiKeyConfigured": "已配置",
     "apiKeyNotConfigured": "未配置",
@@ -60,7 +69,9 @@
     "embeddingImportDesc": "离线环境：选择已下载好模型文件（model.safetensors / tokenizer.json / config.json）的目录",
     "embeddingImported": "模型导入成功",
     "embeddingCancelBtn": "取消",
-    "embeddingCancelled": "已取消，本次共索引 {{count}} 篇笔记"
+    "embeddingCancelled": "已取消，本次共索引 {{count}} 篇笔记",
+    "embeddingDownloadCancelled": "模型下载已取消，已下载部分已保留，再次下载将从断点续传",
+    "embeddingFailedNotes": "，{{count}} 篇失败（详情见日志）"
   },
   "appearance": {
     "description": "主题、语言、强调色与窗口行为",
@@ -188,7 +199,7 @@
     "remoteBackupNeverUploaded": "从未上传",
     "remoteBackupLastError": "最近一次远端上传失败",
     "aiSummary": "AI 摘要",
-    "aiSummaryDesc": "仅在你点击编辑器中的「AI 生成摘要」时发送当前笔记标题和正文；不会自动上传，也不会读取附件、PDF 或 OCR 内容。使用智谱 GLM Coding Plan 时，接口地址填 https://open.bigmodel.cn/api/coding/paas/v4，API Key 必须来自对应的个人或团队编程套餐。",
+    "aiSummaryDesc": "仅在你点击编辑器中的「AI 生成摘要」时发送当前笔记标题和正文；不会自动上传，也不会读取附件、PDF 或 OCR 内容。请填写你所使用的 AI 服务接口地址和 API Key。",
     "enableAiSummary": "启用 AI 摘要",
     "aiEndpoint": "AI 接口地址",
     "aiModel": "模型名称",
@@ -280,5 +291,27 @@
   "localeOptions": {
     "zh-CN": "简体中文",
     "en": "English"
+  },
+  "knowledge": {
+    "currentNoteChunks": "当前笔记分块 {{count}}",
+    "loadError": "加载失败，请重试",
+    "showMore": "显示更多",
+    "description": "全库问答（RAG）：模型、向量索引与检索参数",
+    "ragGroup": "全库问答",
+    "modelGroup": "本地向量模型",
+    "indexGroup": "向量索引",
+    "indexDetails": "索引详情",
+    "indexStats": "索引统计",
+    "indexStatsValue": "已索引 {{indexed}} · 未索引 {{missing}} · 已排除 {{excluded}} · 共 {{chunks}} 块",
+    "indexListTitle": "索引详情（{{count}} 篇）",
+    "indexListEmpty": "还没有笔记，先去写一篇吧",
+    "notIndexed": "未索引",
+    "backfillOne": "补建",
+    "backfillMissing": "补建全部缺失",
+    "chunkCount": "{{count}} 块",
+    "excludedHint": "排除的笔记",
+    "excludedHintDesc": "frontmatter 标记 rag: false 的笔记不参与全库问答，可在笔记属性面板切换",
+    "excludedCount": "{{count}} 篇",
+    "embeddingItemBackfilled": "「{{title}}」向量已更新"
   }
 }

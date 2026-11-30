@@ -147,32 +147,66 @@ fn remote_backup_credential_entry() -> Result<keyring::Entry, AppError> {
     .map_err(|error| AppError::Io(format!("创建 WebDAV 凭据项失败: {}", error)))
 }
 
+/// "远端备份密码是否已配置"的进程内缓存：设置页挂载即触发读取，
+/// Windows keyring 慢时同步命令会冻结 UI。写入口（save/clear）负责更新缓存。
+static REMOTE_CONFIGURED_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<bool>>> =
+    std::sync::OnceLock::new();
+
 fn remote_password_configured() -> bool {
-    remote_backup_credential_entry()
+    let cell = REMOTE_CONFIGURED_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(cached) = cell.lock() {
+        if let Some(configured) = *cached {
+            return configured;
+        }
+    }
+    let configured = remote_backup_credential_entry()
         .and_then(|entry| {
             entry
                 .get_password()
                 .map_err(|error| AppError::Io(error.to_string()))
         })
         .map(|password| !password.is_empty())
-        .unwrap_or(false)
+        .unwrap_or(false);
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(configured);
+    }
+    configured
+}
+
+fn set_remote_configured_cache(configured: bool) {
+    let cell = REMOTE_CONFIGURED_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(configured);
+    }
 }
 
 pub fn save_remote_backup_password(password: String) -> Result<(), AppError> {
+    let _guard = BACKUP_RUN_LOCK
+        .lock()
+        .map_err(|e| AppError::Io(e.to_string()))?;
     if password.is_empty() {
         return Err(AppError::Validation("WebDAV 密码不能为空".to_string()));
     }
     remote_backup_credential_entry()?
         .set_password(&password)
-        .map_err(|error| AppError::Io(format!("写入 WebDAV 凭据库失败: {}", error)))
+        .map_err(|error| AppError::Io(format!("写入 WebDAV 凭据库失败: {}", error)))?;
+    set_remote_configured_cache(true);
+    Ok(())
 }
 
 pub fn clear_remote_backup_password() -> Result<(), AppError> {
+    let _guard = BACKUP_RUN_LOCK
+        .lock()
+        .map_err(|e| AppError::Io(e.to_string()))?;
     let entry = remote_backup_credential_entry()?;
     match entry.delete_credential() {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            set_remote_configured_cache(false);
+            Ok(())
+        }
         Err(error) => {
             log::debug!("WebDAV 凭据不存在或已清除: {}", error);
+            set_remote_configured_cache(false);
             Ok(())
         }
     }
@@ -323,6 +357,26 @@ pub fn save_config(config: &AutoBackupConfig) -> Result<(), AppError> {
     Ok(())
 }
 
+/// 用户配置与备份状态分别更新；等待运行中的备份后保留最新状态字段。
+pub fn update_config(mut config: AutoBackupConfig) -> Result<(), AppError> {
+    let _guard = BACKUP_RUN_LOCK
+        .lock()
+        .map_err(|e| AppError::Io(e.to_string()))?;
+    let current = load_config();
+    preserve_backup_status(&mut config, current);
+    save_config(&config)
+}
+
+fn preserve_backup_status(config: &mut AutoBackupConfig, current: AutoBackupConfig) {
+    config.last_backup_at = current.last_backup_at;
+    config.last_backup_filename = current.last_backup_filename;
+    config.last_backup_size = current.last_backup_size;
+    config.last_backup_error = current.last_backup_error;
+    config.remote.last_upload_at = current.remote.last_upload_at;
+    config.remote.last_upload_filename = current.remote.last_upload_filename;
+    config.remote.last_upload_error = current.remote.last_upload_error;
+}
+
 fn sanitize_filename(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
@@ -454,7 +508,13 @@ fn mark_remote_failure(config: &mut AutoBackupConfig, error: &AppError) {
     config.remote.last_upload_error = Some(error.to_string());
 }
 
+static BACKUP_RUN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn run_auto_backup(db: &DbState) {
+    let Ok(_guard) = BACKUP_RUN_LOCK.try_lock() else {
+        log::info!("已有备份任务正在运行，跳过本次自动备份");
+        return;
+    };
     let mut config = load_config();
     if !should_backup(&config) {
         return;
@@ -502,6 +562,9 @@ pub fn start_backup_scheduler(app: &AppHandle) {
 }
 
 pub fn trigger_backup_now(db: &DbState) -> Result<String, AppError> {
+    let _guard = BACKUP_RUN_LOCK
+        .try_lock()
+        .map_err(|_| AppError::Validation("备份任务正在进行中".to_string()))?;
     let mut config = load_config();
     match do_backup(db, BackupKind::Manual) {
         Ok(artifact) => {
@@ -614,6 +677,24 @@ pub fn verify_backup(filename: String) -> Result<BackupVerification, AppError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn configuration_update_preserves_new_backup_status() {
+        let mut changed = super::AutoBackupConfig::default();
+        changed.enabled = true;
+        let mut current = super::AutoBackupConfig::default();
+        current.last_backup_filename = Some("latest.zip".into());
+        current.remote.last_upload_error = Some("offline".into());
+        super::preserve_backup_status(&mut changed, current);
+        assert!(changed.enabled);
+        assert_eq!(changed.last_backup_filename.as_deref(), Some("latest.zip"));
+        assert_eq!(changed.remote.last_upload_error.as_deref(), Some("offline"));
+    }
+    #[test]
+    fn manual_backup_rejects_overlapping_run() {
+        let db = crate::test_support::test_db();
+        let _guard = super::BACKUP_RUN_LOCK.lock().unwrap();
+        assert!(super::trigger_backup_now(&db).is_err());
+    }
     use super::*;
 
     #[test]

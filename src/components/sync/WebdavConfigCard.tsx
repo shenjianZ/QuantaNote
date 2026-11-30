@@ -4,9 +4,11 @@ import { AlertCircle, CheckCircle, Loader2, RefreshCw, Save, Trash2 } from "luci
 import {
   clearWebdavSyncPassword,
   getWebdavSyncConfig,
+  getWebdavSyncSnapshots,
   saveWebdavSyncPassword,
   testWebdavSyncConnection,
   updateWebdavSyncConfig,
+  type WebdavSnapshotEntry,
   type WebdavSyncConfig,
 } from "../../services/tauriCommands";
 import { useToastStore } from "../../stores/toastStore";
@@ -24,6 +26,7 @@ export function WebdavConfigCard() {
     const [testing, setTesting] = useState(false);
     const [testResult, setTestResult] = useState<boolean | null>(null);
     const [testError, setTestError] = useState("");
+    const [snapshots, setSnapshots] = useState<WebdavSnapshotEntry[] | null>(null);
 
     useEffect(() => {
         getWebdavSyncConfig()
@@ -38,6 +41,17 @@ export function WebdavConfigCard() {
                 }),
             );
     }, []);
+
+    // 快照历史：已配置密码时拉取（失败静默，仅显示为空）
+    useEffect(() => {
+        if (!config?.password_configured) {
+            setSnapshots(null);
+            return;
+        }
+        getWebdavSyncSnapshots()
+            .then(setSnapshots)
+            .catch(() => setSnapshots([]));
+    }, [config?.password_configured, config?.endpoint]);
 
     async function handleSave() {
         if (!config) return;
@@ -228,6 +242,14 @@ export function WebdavConfigCard() {
                             {testError}
                         </span>
                     )}
+                </div>
+            )}
+            {snapshots && snapshots.length > 0 && (
+                <div className="rounded-xl bg-[var(--field)] px-3 py-2 text-xs text-[var(--muted)]" data-testid="webdav-snapshot-history">
+                    <div className="font-medium text-[var(--text)]">
+                        {t("sync:webdavSnapshotTitle", { count: snapshots.length })}
+                    </div>
+                    <div className="mt-1">{t("sync:webdavSnapshotLatest", { time: snapshots[0]?.created_at ?? "" })}</div>
                 </div>
             )}
         </div>

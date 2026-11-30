@@ -157,8 +157,11 @@ pub fn get_recent_items(
 }
 
 #[tauri::command]
-pub fn get_db_size(db: State<'_, DbState>) -> Result<String, AppError> {
-    item_service::get_db_size(&db)
+pub async fn get_db_size(db: State<'_, DbState>) -> Result<String, AppError> {
+    let db = db.inner().clone();
+    tokio::task::spawn_blocking(move || item_service::get_db_size(&db))
+        .await
+        .map_err(|e| AppError::Database(e.to_string()))?
 }
 
 #[tauri::command]
@@ -181,4 +184,19 @@ pub fn get_library_data(db: State<'_, DbState>) -> Result<LibraryData, AppError>
         tags,
         mappings,
     })
+}
+
+/// 记录库总数（非回收站），供状态栏等展示用。
+#[tauri::command]
+pub fn get_item_count(db: State<'_, DbState>) -> Result<i64, AppError> {
+    let conn = db
+        .conn
+        .lock()
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    conn.query_row(
+        "SELECT COUNT(*) FROM items WHERE deleted_at IS NULL",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|e| AppError::Database(e.to_string()))
 }

@@ -104,7 +104,9 @@
     "retrievalFailed": "全库检索失败，本次回答仅使用当前上下文",
     "ragToggle": "全库检索",
     "ragOn": "开",
-    "ragOff": "关"
+    "ragOff": "关",
+    "sourceKeyword": "关键词",
+    "sourceHybrid": "混合"
   },
   "outline": {
     "title": "目录",
@@ -130,6 +132,8 @@
     "menuHtml": "导出 HTML 网页",
     "menuImage": "导出长图 (PNG)",
     "menuPdf": "导出 PDF",
+    "success": "笔记导出成功",
+    "failed": "笔记导出失败",
     "pdfWorking": "正在生成 PDF，请稍候…",
     "mdAttachmentsExported": "已同时导出 {{count}} 个附件到同名 _assets 目录"
   }

@@ -24,7 +24,8 @@ describe("Settings extended coverage", () => {
 
     // --- Mono Font ---
     it("changes mono font", async () => {
-        await SettingsPage.selectSection("字体");
+        // 字体设置已并入编辑器分区
+        await SettingsPage.selectSection("编辑器");
         await SettingsPage.selectMonoFont("Consolas");
         await observePause();
     });
@@ -51,10 +52,16 @@ describe("Settings extended coverage", () => {
     });
 
     it("displays optional WebDAV remote backup controls", async () => {
+        // 远程备份已迁至“同步”分区，配置字段收纳进 WebDAV 配置对话框
+        await SettingsPage.selectSection("同步");
         const section = await SettingsPage.getRemoteBackupSection();
         expect(await section.isDisplayed()).toBe(true);
 
         await SettingsPage.toggleRemoteBackup(true);
+        const configBtn = await $("[data-testid='remote-backup-config-btn']");
+        await configBtn.waitForExist({ timeout: 5000 });
+        await configBtn.click();
+        await observePause();
         expect(await $("[data-testid='remote-backup-endpoint']").isDisplayed()).toBe(true);
         expect(await $("[data-testid='remote-backup-path']").isDisplayed()).toBe(true);
         expect(await $("[data-testid='remote-backup-username']").isDisplayed()).toBe(true);
@@ -63,10 +70,13 @@ describe("Settings extended coverage", () => {
         expect(await $("[data-testid='remote-backup-save-password-btn']").isDisplayed()).toBe(true);
         expect(await $("[data-testid='remote-backup-test-btn']").isDisplayed()).toBe(true);
 
+        await $("[data-testid='modal-close-btn']").click();
+        await observePause();
         await SettingsPage.toggleRemoteBackup(false);
     });
 
     it("displays attachment storage consistency controls", async () => {
+        await SettingsPage.selectSection("数据");
         const section = await $("[data-testid='storage-consistency-section']");
         expect(await section.isDisplayed()).toBe(true);
         const scanButton = await $("[data-testid='storage-consistency-scan-btn']");
@@ -91,9 +101,10 @@ describe("Settings extended coverage", () => {
 
     // --- About ---
     it("displays version number in about section", async () => {
-        await SettingsPage.selectSectionByIndex(5);
+        // 设置页新增“知识库”分区后，关于分区索引由 5 漂移至 7
+        await SettingsPage.selectSectionByIndex(7);
         const version = await SettingsPage.getAboutVersion();
-        expect(version).toContain("v0.4.0");
+        expect(version).toContain("v0.6.0");
     });
 
     it("displays GitHub, docs, and feedback links", async () => {

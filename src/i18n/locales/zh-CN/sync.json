@@ -99,5 +99,7 @@
   "webdavTestFailed": "WebDAV 连接失败",
   "webdavSaved": "WebDAV 配置已保存",
   "webdavClearPassword": "清除密码",
-  "webdavPasswordCleared": "WebDAV 密码已清除"
+  "webdavPasswordCleared": "WebDAV 密码已清除",
+  "webdavSnapshotTitle": "远端快照（保留 {{count}} 份）",
+  "webdavSnapshotLatest": "最近同步：{{time}}"
 }

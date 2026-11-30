@@ -21,6 +21,7 @@ class BackupManagerModal {
 
   async waitOpen(timeout = 5000) {
     await waitForDisplayed(this.modal, timeout);
+    await waitForHidden("[data-testid='backup-loading']", timeout);
   }
 
   async isEmptyStateVisible() {

@@ -9,8 +9,35 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 
 #[tauri::command]
-pub fn get_ai_config() -> AiConfig {
-    ai_service::load_config()
+pub async fn list_ai_api_keys() -> Result<Vec<crate::services::ai_keys::KeyInfo>, AppError> {
+    tokio::task::spawn_blocking(crate::services::ai_keys::list)
+        .await
+        .map_err(|e| AppError::Io(e.to_string()))?
+}
+#[tauri::command]
+pub async fn add_ai_api_key(name: String, api_key: String) -> Result<(), AppError> {
+    tokio::task::spawn_blocking(move || crate::services::ai_keys::add(name, api_key))
+        .await
+        .map_err(|e| AppError::Io(e.to_string()))?
+}
+#[tauri::command]
+pub async fn select_ai_api_key(id: String) -> Result<(), AppError> {
+    tokio::task::spawn_blocking(move || crate::services::ai_keys::select(id))
+        .await
+        .map_err(|e| AppError::Io(e.to_string()))?
+}
+#[tauri::command]
+pub async fn delete_ai_api_key(id: String) -> Result<(), AppError> {
+    tokio::task::spawn_blocking(move || crate::services::ai_keys::remove(id))
+        .await
+        .map_err(|e| AppError::Io(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn get_ai_config() -> Result<AiConfig, AppError> {
+    tokio::task::spawn_blocking(ai_service::load_config)
+        .await
+        .map_err(|e| AppError::Io(e.to_string()))
 }
 
 #[tauri::command]
@@ -397,7 +424,7 @@ pub async fn send_ai_chat_message(
     let mut extra_notes = extra_notes.unwrap_or_default();
     if use_rag.unwrap_or(false) {
         let top_k = rag_top_k.unwrap_or(5).clamp(1, 20);
-        let min_score = rag_min_score.unwrap_or(0.0).clamp(0.0, 0.99);
+        let min_score = rag_min_score.unwrap_or(0.3).clamp(0.0, 0.99);
         match tokio::task::block_in_place(|| {
             crate::services::retrieval_service::retrieve(
                 &db,

@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { BookOpen, Github, MessageSquare, RefreshCw } from "lucide-react";
+import appIcon from "../../../assets/app-icon.png";
 import { useSettingsStore } from "../../../stores/settingsStore";
 import { useUpdaterStore } from "../../../stores/updaterStore";
 import { isMobile } from "../../../utils/platform";
@@ -31,7 +32,7 @@ export function AboutSection() {
     return (
         <>
             <SettingsHeader
-                icon={<span className="rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-xs font-bold text-white">Q</span>}
+                icon={<img src={appIcon} alt="QuantaNote" className="h-9 w-9 rounded-xl" draggable={false} />}
                 title="QuantaNote"
                 description={t("settings:about.description")}
             />

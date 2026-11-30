@@ -3,12 +3,13 @@ use crate::error::AppError;
 use crate::models::sync::*;
 use crate::sync::state::SyncStateManager;
 use sha2::{Digest, Sha256};
+use std::sync::{Mutex, OnceLock};
 
 const SYNC_CONFIG_KEY: &str = "quantanote-sync-config";
 const SYNC_QUEUE_STATUS_KEY: &str = "quantanote-sync-queue-status";
 const SYNC_CREDENTIAL_SERVICE: &str = "com.quantanote.sync";
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct SyncCredentials {
     access_token: String,
     refresh_token: String,
@@ -17,6 +18,8 @@ struct SyncCredentials {
 pub struct SyncOutput {
     pub result: SyncResult,
     pub pending_state: Option<PendingSyncState>,
+    /// 本次拉取应用后受影响的笔记 id（联动向量索引；冲突暂停时为空）。
+    pub pulled_item_ids: Vec<String>,
 }
 
 fn sanitize_sync_component(value: &str, fallback: &str) -> String {
@@ -50,6 +53,24 @@ fn credential_entry(config: &SyncConfig) -> Result<keyring::Entry, AppError> {
         .map_err(|e| AppError::Io(format!("创建系统凭据项失败: {}", e)))
 }
 
+/// 系统凭据库读取的进程内缓存。
+///
+/// Windows Credential Manager 的 get_password 在部分环境（杀软挂钩/漫游配置）下耗秒级，
+/// 而同步设置页每次挂载都会触发读取并阻塞主线程。凭据只在本进程的 store/clear 两个
+/// 入口变更，因此缓存 (account, 凭据) 键值对、写入口负责更新即可保证一致性。
+static SYNC_CREDENTIALS_CACHE: OnceLock<Mutex<Option<(String, Option<SyncCredentials>)>>> =
+    OnceLock::new();
+
+fn credentials_cache_cell() -> &'static Mutex<Option<(String, Option<SyncCredentials>)>> {
+    SYNC_CREDENTIALS_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn cache_sync_credentials(account: &str, credentials: Option<SyncCredentials>) {
+    if let Ok(mut guard) = credentials_cache_cell().lock() {
+        *guard = Some((account.to_string(), credentials));
+    }
+}
+
 fn store_sync_credentials(
     config: &SyncConfig,
     access_token: &str,
@@ -68,12 +89,29 @@ fn store_sync_credentials(
     .map_err(|e| AppError::Io(format!("序列化同步凭据失败: {}", e)))?;
     entry
         .set_password(&credentials)
-        .map_err(|e| AppError::Io(format!("写入系统凭据库失败: {}", e)))
+        .map_err(|e| AppError::Io(format!("写入系统凭据库失败: {}", e)))?;
+    cache_sync_credentials(
+        &credential_account(config),
+        Some(SyncCredentials {
+            access_token: access_token.to_string(),
+            refresh_token: refresh_token.to_string(),
+        }),
+    );
+    Ok(())
 }
 
 fn load_sync_credentials(config: &SyncConfig) -> Option<SyncCredentials> {
     if config.server_url.trim().is_empty() || config.user_id.trim().is_empty() {
         return None;
+    }
+    let account = credential_account(config);
+    // 缓存命中（账号一致）直接返回，避免同步设置页挂载时的秒级 keyring 阻塞
+    if let Ok(guard) = credentials_cache_cell().lock() {
+        if let Some((cached_account, cached)) = guard.as_ref() {
+            if cached_account == &account {
+                return cached.clone();
+            }
+        }
     }
     let entry = match credential_entry(config) {
         Ok(entry) => entry,
@@ -82,7 +120,7 @@ fn load_sync_credentials(config: &SyncConfig) -> Option<SyncCredentials> {
             return None;
         }
     };
-    match entry.get_password() {
+    let credentials = match entry.get_password() {
         Ok(value) => match serde_json::from_str::<SyncCredentials>(&value) {
             Ok(credentials)
                 if !credentials.access_token.is_empty()
@@ -100,7 +138,9 @@ fn load_sync_credentials(config: &SyncConfig) -> Option<SyncCredentials> {
             log::debug!("未读取到系统同步凭据: {}", error);
             None
         }
-    }
+    };
+    cache_sync_credentials(&account, credentials.clone());
+    credentials
 }
 
 pub fn clear_sync_credentials(config: &SyncConfig) -> Result<(), AppError> {
@@ -109,9 +149,13 @@ pub fn clear_sync_credentials(config: &SyncConfig) -> Result<(), AppError> {
     }
     let entry = credential_entry(config)?;
     match entry.delete_credential() {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            cache_sync_credentials(&credential_account(config), None);
+            Ok(())
+        }
         Err(error) => {
             log::debug!("系统同步凭据不存在或已清除: {}", error);
+            cache_sync_credentials(&credential_account(config), None);
             Ok(())
         }
     }
@@ -391,6 +435,7 @@ pub async fn run_sync_with_transport(
                 to_push: diff_result.to_push,
                 to_pull: diff_result.to_pull,
             }),
+            pulled_item_ids: Vec::new(),
         });
     }
 
@@ -412,6 +457,7 @@ pub async fn run_sync_with_transport(
         result.pushed = push_result.accepted.len() as u32;
     }
 
+    let mut pulled_item_ids = Vec::new();
     if !diff_result.to_pull.is_empty() {
         let _ = state_manager.set_status(SyncStatus::Pulling);
         let total = diff_result.to_pull.len() as u32;
@@ -421,7 +467,7 @@ pub async fn run_sync_with_transport(
             .pull_records(config.last_snapshot_id.as_deref())
             .await?;
 
-        apply_pulled_records(&pull_result.records, db)?;
+        pulled_item_ids = apply_pulled_records(&pull_result.records, db)?;
         result.pulled = pull_result.records.len() as u32;
     }
 
@@ -454,6 +500,7 @@ pub async fn run_sync_with_transport(
     Ok(SyncOutput {
         result,
         pending_state: None,
+        pulled_item_ids,
     })
 }
 
@@ -811,7 +858,11 @@ pub fn collect_local_attachments(
     Ok(result)
 }
 
-pub fn apply_pulled_records(records: &[SyncRecordPayload], db: &DbState) -> Result<(), AppError> {
+/// 应用拉取的远端记录；返回受影响的笔记 id（含删除标记的，用于联动向量索引清理）。
+pub fn apply_pulled_records(
+    records: &[SyncRecordPayload],
+    db: &DbState,
+) -> Result<Vec<String>, AppError> {
     use crate::repositories::attachment_repository;
     use crate::sync::{apply_attachment, apply_item, apply_item_tag, apply_tag, apply_version};
 
@@ -827,6 +878,7 @@ pub fn apply_pulled_records(records: &[SyncRecordPayload], db: &DbState) -> Resu
     let mut sorted_records: Vec<&SyncRecordPayload> = records.iter().collect();
     sorted_records.sort_by_key(|r| table_priority(&r.table_name));
     let mut attachment_cleanup_paths = Vec::new();
+    let mut affected_item_ids = Vec::new();
 
     for record in sorted_records {
         // 兼容旧客户端：旧版本把记录时间放在 payload 外层，没有写入标签数据本身。
@@ -869,7 +921,13 @@ pub fn apply_pulled_records(records: &[SyncRecordPayload], db: &DbState) -> Resu
         }
 
         let result = match record.table_name.as_str() {
-            "items" => apply_item(&tx, &data),
+            "items" => {
+                let item_id = data["id"].as_str().unwrap_or_default().to_string();
+                if !item_id.is_empty() && !affected_item_ids.contains(&item_id) {
+                    affected_item_ids.push(item_id);
+                }
+                apply_item(&tx, &data)
+            }
             "tags" => apply_tag(&tx, &data),
             "item_tags" => apply_item_tag(&tx, &data),
             "versions" => apply_version(&tx, &data),
@@ -889,7 +947,7 @@ pub fn apply_pulled_records(records: &[SyncRecordPayload], db: &DbState) -> Resu
 
     attachment_repository::cleanup_file_paths_if_unreferenced(db, &attachment_cleanup_paths)?;
 
-    Ok(())
+    Ok(affected_item_ids)
 }
 
 fn table_priority(table_name: &str) -> u8 {

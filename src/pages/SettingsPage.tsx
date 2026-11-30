@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Cloud, Database, Keyboard, Palette, Settings2, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Brain, Cloud, Database, Keyboard, Palette, Settings2, SlidersHorizontal, Sparkles } from "lucide-react";
 import type { ThemeMode } from "../hooks/useTheme";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useAppStore } from "../stores/appStore";
@@ -8,6 +8,7 @@ import { AppearanceSection } from "./settings/sections/AppearanceSection";
 import { EditorSection } from "./settings/sections/EditorSection";
 import { ShortcutsSection } from "./settings/sections/ShortcutsSection";
 import { AiSection } from "./settings/sections/AiSection";
+import { KnowledgeSection } from "./settings/sections/KnowledgeSection";
 import { DataSection } from "./settings/sections/DataSection";
 import { SyncSection } from "./settings/sections/SyncSection";
 import { AboutSection } from "./settings/sections/AboutSection";
@@ -23,17 +24,9 @@ export function SettingsPage({ theme = "system", onThemeChange }: SettingsPagePr
     const setSettingsSection = useAppStore((s) => s.setSettingsSection);
     const [activeSection, setActiveSection] = useState(settingsSection ?? 0);
 
-    // 全局数据初始化（各分区按需自取 store 数据）
+    // 全局设置由应用启动时初始化，备份配置供同步分区使用。
     useEffect(() => {
-        const store = useSettingsStore.getState();
-        store.init();
-        store.refreshDbSize();
-        store.fetchDbPath();
-        store.fetchAutoBackupConfig();
-        store.fetchBackupDirPath();
-        store.fetchBackups();
-        store.fetchDiagnosticsPaths();
-        store.fetchStorageConsistency();
+        void useSettingsStore.getState().fetchAutoBackupConfig();
     }, []);
 
     useEffect(() => {
@@ -48,6 +41,7 @@ export function SettingsPage({ theme = "system", onThemeChange }: SettingsPagePr
         { label: t("settings:menu.editor"), icon: SlidersHorizontal },
         { label: t("settings:menu.shortcuts"), icon: Keyboard },
         { label: t("settings:menu.ai"), icon: Sparkles },
+        { label: t("settings:menu.knowledge"), icon: Brain },
         { label: t("settings:menu.data"), icon: Database },
         { label: t("settings:menu.sync"), icon: Cloud },
         { label: t("settings:menu.about"), icon: Settings2 },
@@ -78,9 +72,10 @@ export function SettingsPage({ theme = "system", onThemeChange }: SettingsPagePr
                 {activeSection === 1 && <EditorSection />}
                 {activeSection === 2 && <ShortcutsSection />}
                 {activeSection === 3 && <AiSection />}
-                {activeSection === 4 && <DataSection />}
-                {activeSection === 5 && <SyncSection />}
-                {activeSection === 6 && <AboutSection />}
+                {activeSection === 4 && <KnowledgeSection />}
+                {activeSection === 5 && <DataSection />}
+                {activeSection === 6 && <SyncSection />}
+                {activeSection === 7 && <AboutSection />}
             </main>
         </div>
     );

@@ -26,6 +26,10 @@ import {
   getNoteBacklinks,
   getNoteLinkGraph,
   saveAiApiKey,
+  listAiApiKeys,
+  addAiApiKey,
+  selectAiApiKey,
+  deleteAiApiKey,
 } from "./tauriCommands";
 
 describe("tauriCommands", () => {
@@ -73,6 +77,17 @@ describe("tauriCommands", () => {
     await saveAiApiKey("test-key");
     expect(captured?.cmd).toBe("save_ai_api_key");
     expect(captured?.args).toEqual({ apiKey: "test-key" });
+  });
+
+  it("多密钥命令使用正确的参数", async () => {
+    await listAiApiKeys();
+    expect(captured?.cmd).toBe("list_ai_api_keys");
+    await addAiApiKey("备用", "test-key");
+    expect(captured).toEqual({ cmd: "add_ai_api_key", args: { name: "备用", apiKey: "test-key" } });
+    await selectAiApiKey("key-1");
+    expect(captured).toEqual({ cmd: "select_ai_api_key", args: { id: "key-1" } });
+    await deleteAiApiKey("key-1");
+    expect(captured).toEqual({ cmd: "delete_ai_api_key", args: { id: "key-1" } });
   });
 
   it("calls template commands with stable arguments", async () => {

@@ -42,14 +42,19 @@ fn credential_entry() -> Result<keyring::Entry, AppError> {
         .map_err(|error| AppError::Io(format!("创建 WebDAV 同步凭据项失败: {}", error)))
 }
 
-pub fn load_webdav_config(db: &DbState) -> WebdavSyncConfig {
-    let mut config: WebdavSyncConfig = settings_repository::get_all(db)
-        .ok()
-        .and_then(|map| map.get(CONFIG_KEY).cloned())
-        .and_then(|value| serde_json::from_str(&value).ok())
-        .unwrap_or_default();
-    // 凭据库是事实来源：每次读取时刷新标记
-    config.password_configured = credential_entry()
+/// "WebDAV 同步密码是否已配置"的进程内缓存（同步设置页挂载即触发读取，
+/// keyring 慢时会冻结 UI）。写入口 save/clear 负责更新。
+static CONFIGURED_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<bool>>> =
+    std::sync::OnceLock::new();
+
+fn webdav_password_configured() -> bool {
+    let cell = CONFIGURED_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(cached) = cell.lock() {
+        if let Some(configured) = *cached {
+            return configured;
+        }
+    }
+    let configured = credential_entry()
         .and_then(|entry| {
             entry
                 .get_password()
@@ -57,6 +62,26 @@ pub fn load_webdav_config(db: &DbState) -> WebdavSyncConfig {
                 .map_err(|e| AppError::Io(e.to_string()))
         })
         .unwrap_or(false);
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(configured);
+    }
+    configured
+}
+
+fn set_webdav_configured_cache(configured: bool) {
+    let cell = CONFIGURED_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(configured);
+    }
+}
+
+pub fn load_webdav_config(db: &DbState) -> WebdavSyncConfig {
+    let mut config: WebdavSyncConfig = settings_repository::get_all(db)
+        .ok()
+        .and_then(|map| map.get(CONFIG_KEY).cloned())
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default();
+    config.password_configured = webdav_password_configured();
     config
 }
 
@@ -72,14 +97,7 @@ pub fn save_webdav_config(db: &DbState, config: &WebdavSyncConfig) -> Result<(),
     }
     let mut stored = config.clone();
     stored.remote_dir = config.normalized_remote_dir();
-    stored.password_configured = credential_entry()
-        .and_then(|entry| {
-            entry
-                .get_password()
-                .map(|p| !p.is_empty())
-                .map_err(|e| AppError::Io(e.to_string()))
-        })
-        .unwrap_or(false);
+    stored.password_configured = webdav_password_configured();
     let json = serde_json::to_string(&stored).map_err(|e| AppError::Database(e.to_string()))?;
     let mut entries = std::collections::HashMap::new();
     entries.insert(CONFIG_KEY.to_string(), json);
@@ -92,14 +110,20 @@ pub fn save_webdav_password(password: String) -> Result<(), AppError> {
     }
     credential_entry()?
         .set_password(&password)
-        .map_err(|error| AppError::Io(format!("写入 WebDAV 同步凭据库失败: {}", error)))
+        .map_err(|error| AppError::Io(format!("写入 WebDAV 同步凭据库失败: {}", error)))?;
+    set_webdav_configured_cache(true);
+    Ok(())
 }
 
 pub fn clear_webdav_password() -> Result<(), AppError> {
     match credential_entry()?.delete_credential() {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            set_webdav_configured_cache(false);
+            Ok(())
+        }
         Err(error) => {
             log::debug!("WebDAV 同步凭据不存在或已清除: {}", error);
+            set_webdav_configured_cache(false);
             Ok(())
         }
     }
@@ -113,4 +137,46 @@ pub fn load_webdav_password() -> Result<String, AppError> {
         return Err(AppError::Validation("尚未配置 WebDAV 应用密码".to_string()));
     }
     Ok(password)
+}
+
+/// 快照历史条目（简化版）：仅 id 与时间，供 UI 展示"上次同步到哪了"。
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct WebdavSnapshotEntry {
+    pub snapshot_id: String,
+    pub created_at: String,
+}
+
+/// 读取远端 meta.json 的快照清单（不下发快照内容；未配置/未同步过返回空）。
+pub async fn list_webdav_snapshots(db: &DbState) -> Result<Vec<WebdavSnapshotEntry>, AppError> {
+    let config = load_webdav_config(db);
+    if config.endpoint.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let password = load_webdav_password()?;
+    let store = crate::sync::webdav_transport::HttpWebDavStore::new(
+        &config.endpoint,
+        &config.username,
+        &password,
+        false,
+    );
+    use crate::sync::webdav_transport::WebDavStore as _;
+    match store
+        .get(&format!("{}/meta.json", config.normalized_remote_dir()))
+        .await?
+    {
+        None => Ok(Vec::new()),
+        Some(found) => {
+            let meta: crate::sync::webdav_transport::WebdavMeta =
+                serde_json::from_slice(&found.bytes)
+                    .map_err(|e| AppError::SyncError(format!("meta.json 解析失败: {}", e)))?;
+            Ok(meta
+                .snapshots
+                .iter()
+                .map(|id| WebdavSnapshotEntry {
+                    snapshot_id: id.clone(),
+                    created_at: meta.updated_at.clone(),
+                })
+                .collect())
+        }
+    }
 }

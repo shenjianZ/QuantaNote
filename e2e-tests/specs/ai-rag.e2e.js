@@ -4,13 +4,13 @@ import TopBar from "../helpers/page-objects/TopBar.js";
 import SettingsPage from "../helpers/page-objects/SettingsPage.js";
 import LibraryPage from "../helpers/page-objects/LibraryPage.js";
 
-describe("AI full-library retrieval (RAG) settings", () => {
+describe("AI full-library retrieval (RAG) knowledge section", () => {
     before(async () => {
         await cleanupAll();
         await resetAppState();
         await seedItem({ title: "RAG 测试笔记", content: "向量检索测试内容" });
         await TopBar.openSettings();
-        await SettingsPage.selectSection("AI 服务");
+        await SettingsPage.selectSection("知识库");
     });
 
     after(async () => {
@@ -18,8 +18,8 @@ describe("AI full-library retrieval (RAG) settings", () => {
         await cleanupAll();
     });
 
-    it("shows embedding group with rag toggle and model status", async () => {
-        const group = await $("[data-testid='ai-embedding-settings']");
+    it("shows rag toggle and model status in knowledge section", async () => {
+        const group = await $("[data-testid='knowledge-model-settings']");
         await expect(group).toBeDisplayed();
 
         const toggle = await $("[data-testid='ai-rag-toggle']");
@@ -40,7 +40,7 @@ describe("AI full-library retrieval (RAG) settings", () => {
 
         // 切走再切回设置页验证持久化
         await SettingsPage.selectSection("外观");
-        await SettingsPage.selectSection("AI 服务");
+        await SettingsPage.selectSection("知识库");
         const toggleAgain = await $("[data-testid='ai-rag-toggle']");
         await browser.waitUntil(
             async () => (await toggleAgain.getAttribute("aria-checked")) === "true",
@@ -50,6 +50,35 @@ describe("AI full-library retrieval (RAG) settings", () => {
         // 还原默认关闭
         await toggleAgain.click();
         await observePause();
+    });
+
+    it("shows index detail list with seeded note as missing", async () => {
+        const stats = await $("[data-testid='embedding-index-stats']");
+        await expect(stats).toBeDisplayed();
+        // 未下载模型时 detail 仍可查询（ rag:false 之外全部计为未索引）
+        expect(await stats.getText()).toContain("未索引");
+
+        // 打开索引详情模态框
+        const listToggle = await $("[data-testid='embedding-index-list-toggle']");
+        await listToggle.click();
+        await expect($("[data-testid='embedding-index-modal']")).toBeDisplayed();
+        await observePause();
+        const item = await $("[data-testid='embedding-index-item-missing']");
+        await expect(item).toBeDisplayed();
+        expect(await item.getText()).toContain("RAG 测试笔记");
+        // 未下载模型时不显示单篇补建按钮
+        await expect($(`[data-testid^='embedding-backfill-']`)).not.toBeDisplayed();
+        await $("[role='dialog'] [data-testid='modal-close-btn']").click();
+        await expect($("[data-testid='embedding-index-modal']")).not.toBeDisplayed();
+    });
+
+    it("keeps settings navigation responsive while switching sections", async () => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+            await SettingsPage.selectSection("外观");
+            await SettingsPage.selectSection("知识库");
+        }
+        await expect($("[data-testid='ai-rag-toggle']")).toBeDisplayed();
+        await browser.waitUntil(async () => !(await $("[data-testid='embedding-index-stats']").getText()).includes("加载中"), { timeout: 10000 });
     });
 
     it("chat panel shows rag toggle in plus menu", async () => {

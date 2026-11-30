@@ -28,15 +28,23 @@ pub fn get_sql_log_path() -> Result<String, AppError> {
 }
 
 #[tauri::command]
-pub fn get_storage_consistency_report(
+pub async fn get_storage_consistency_report(
     db: tauri::State<'_, crate::db::DbState>,
 ) -> Result<StorageConsistencyReport, AppError> {
-    storage_service::scan_storage_consistency(&db)
+    // 设置页挂载即调；全盘附件扫描耗时不可预估，放 blocking 线程避免冻结 UI
+    let db_handle = db.inner().clone();
+    tokio::task::spawn_blocking(move || storage_service::scan_storage_consistency(&db_handle))
+        .await
+        .map_err(|e| AppError::SyncError(e.to_string()))?
 }
 
 #[tauri::command]
-pub fn repair_storage_consistency(
+pub async fn repair_storage_consistency(
     db: tauri::State<'_, crate::db::DbState>,
 ) -> Result<StorageConsistencyReport, AppError> {
-    storage_service::repair_storage_consistency(&db)
+    // 修复 = 全盘重扫 + 原子搬移，耗时不可预估；放 blocking 线程避免冻结 UI
+    let db_handle = db.inner().clone();
+    tokio::task::spawn_blocking(move || storage_service::repair_storage_consistency(&db_handle))
+        .await
+        .map_err(|e| AppError::SyncError(e.to_string()))?
 }

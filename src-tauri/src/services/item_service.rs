@@ -179,7 +179,12 @@ pub fn regenerate_summary(db: &DbState, id: &str) -> Result<ItemDto, AppError> {
 }
 
 pub fn delete_item(db: &DbState, id: &str) -> Result<(), AppError> {
-    item_repository::trash(db, id)
+    item_repository::trash(db, id)?;
+    // 移入回收站：清掉向量（避免残留数据与索引膨胀）；失败不影响删除本身
+    if let Err(error) = crate::services::embedding_service::remove_item_embeddings(db, id) {
+        log::warn!("回收站笔记 {} 向量清理失败: {}", id, error);
+    }
+    Ok(())
 }
 
 pub fn get_trash_items(db: &DbState) -> Result<Vec<TrashItemDto>, AppError> {
@@ -187,10 +192,22 @@ pub fn get_trash_items(db: &DbState) -> Result<Vec<TrashItemDto>, AppError> {
 }
 
 pub fn restore_item(db: &DbState, id: &str) -> Result<ItemDto, AppError> {
-    item_repository::restore(db, id)
+    let restored = item_repository::restore(db, id)?;
+    // 恢复后重建该篇向量（模型未加载时内部跳过）
+    let content = restored.content.clone();
+    if let Err(error) = crate::services::embedding_service::index_item_blocking(
+        db,
+        &restored.id,
+        &restored.title,
+        &content,
+    ) {
+        log::warn!("恢复笔记 {} 向量重建失败: {}", restored.id, error);
+    }
+    Ok(restored)
 }
 
 pub fn permanently_delete_item(db: &DbState, id: &str) -> Result<(), AppError> {
+    // item_embeddings 有 ON DELETE CASCADE，持久删除随行清理
     item_repository::delete(db, id)
 }
 

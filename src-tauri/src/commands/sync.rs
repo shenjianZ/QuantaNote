@@ -109,8 +109,12 @@ pub fn init_sync_engine(app: &AppHandle, db: &DbState) {
 // ── Tauri Commands ──────────────────────────────────────────────
 
 #[tauri::command]
-pub fn get_sync_config(db: State<'_, DbState>) -> Result<SyncConfig, AppError> {
-    Ok(sync_service::load_sync_config(&db))
+pub async fn get_sync_config(db: State<'_, DbState>) -> Result<SyncConfig, AppError> {
+    // 挂载即调；keyring 读取可能秒级，放 blocking 线程避免冻结 UI
+    let db_handle = db.inner().clone();
+    tokio::task::spawn_blocking(move || sync_service::load_sync_config(&db_handle))
+        .await
+        .map_err(|e| AppError::SyncError(e.to_string()))
 }
 
 #[tauri::command]
@@ -282,6 +286,8 @@ pub async fn trigger_sync(
     if let Ok(queue) = sync_service::clear_sync_queue(&db) {
         let _ = state_manager.set_queue_status(&queue);
     }
+
+    spawn_embedding_sync_index(&db, sync_output.pulled_item_ids);
 
     Ok(sync_output.result)
 }
@@ -675,11 +681,12 @@ pub async fn resolve_sync_conflicts(
         result.pushed += push_result.accepted.len() as u32;
     }
 
+    let mut pulled_item_ids = Vec::new();
     if !pending.to_pull.is_empty() {
         let pull_result = transport
             .pull_records(config.last_snapshot_id.as_deref())
             .await?;
-        sync_service::apply_pulled_records(&pull_result.records, &db)?;
+        pulled_item_ids = sync_service::apply_pulled_records(&pull_result.records, &db)?;
         result.pulled += pull_result.records.len() as u32;
     }
 
@@ -756,7 +763,8 @@ pub async fn resolve_sync_conflicts(
                         conflict.table_name, conflict.record_id
                     )));
                 }
-                sync_service::apply_pulled_records(&matching, &db)?;
+                let applied_item_ids = sync_service::apply_pulled_records(&matching, &db)?;
+                pulled_item_ids.extend(applied_item_ids);
                 result.pulled += 1;
             }
             _ => {
@@ -812,7 +820,32 @@ pub async fn resolve_sync_conflicts(
         *pending_lock = None;
     }
 
+    spawn_embedding_sync_index(&db, pulled_item_ids);
+
     Ok(result)
+}
+
+/// 同步完成后后台刷新受影响笔记的向量索引（模型未加载时内部跳过；失败仅记日志）。
+fn spawn_embedding_sync_index(db: &DbState, item_ids: Vec<String>) {
+    if item_ids.is_empty() {
+        return;
+    }
+    let db_handle = db.clone();
+    tokio::task::spawn_blocking(move || {
+        match crate::services::embedding_service::sync_index_for_items_blocking(
+            &db_handle, &item_ids,
+        ) {
+            Ok((indexed, removed)) if indexed + removed > 0 => {
+                log::info!(
+                    "同步后向量索引更新完成：{} 篇索引，{} 篇清理",
+                    indexed,
+                    removed
+                );
+            }
+            Ok(_) => {}
+            Err(error) => log::warn!("同步后向量索引更新失败: {}", error),
+        }
+    });
 }
 
 fn validate_merged_record(
@@ -871,10 +904,13 @@ pub async fn send_verify_code(
 // --- WebDAV 真同步配置 ---
 
 #[tauri::command]
-pub fn get_webdav_sync_config(
+pub async fn get_webdav_sync_config(
     db: State<'_, DbState>,
 ) -> Result<crate::sync::webdav_config::WebdavSyncConfig, AppError> {
-    Ok(crate::sync::webdav_config::load_webdav_config(&db))
+    let db_handle = db.inner().clone();
+    tokio::task::spawn_blocking(move || crate::sync::webdav_config::load_webdav_config(&db_handle))
+        .await
+        .map_err(|e| AppError::SyncError(e.to_string()))
 }
 
 #[tauri::command]
@@ -916,4 +952,24 @@ pub async fn test_webdav_sync_connection(db: State<'_, DbState>) -> Result<bool,
         crate::sync::webdav_transport::WebDavSyncTransport::new(store, &config.remote_dir);
     use crate::sync::transport::SyncTransportApi as _;
     transport.test_connection().await
+}
+
+/// WebDAV 快照历史（简化版：最近保留的快照 id 与时间）。
+#[tauri::command]
+pub async fn get_webdav_sync_snapshots(
+    db: State<'_, DbState>,
+) -> Result<Vec<crate::sync::webdav_config::WebdavSnapshotEntry>, AppError> {
+    let db_handle = db.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        // async 读取在 blocking 上下文中需要一个本地 runtime
+        tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()
+            .map_err(|e| AppError::SyncError(e.to_string()))?
+            .block_on(crate::sync::webdav_config::list_webdav_snapshots(
+                &db_handle,
+            ))
+    })
+    .await
+    .map_err(|e| AppError::SyncError(e.to_string()))?
 }

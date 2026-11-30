@@ -93,6 +93,16 @@ describe("settingsStore", () => {
     expect(normalized.contentWidthProgress).toBe(0);
   });
 
+  it("默认使用较温和的相似度阈值，并保留用户设置的零值", () => {
+    const settings = useSettingsStore.getState().settings;
+    expect(normalizeSettings({ ...settings, aiRagMinScore: undefined as unknown as number }).aiRagMinScore).toBe(0.3);
+    expect(normalizeSettings({ ...settings, aiRagMinScore: 0 }).aiRagMinScore).toBe(0);
+    expect(normalizeSettings({ ...settings, aiRagMinScore: "0" as unknown as number }).aiRagMinScore).toBe(0);
+    expect(normalizeSettings({ ...settings, aiRagMinScore: NaN }).aiRagMinScore).toBe(0.3);
+    expect(normalizeSettings({ ...settings, aiRagMinScore: null as unknown as number }).aiRagMinScore).toBe(0.3);
+    expect(normalizeSettings({ ...settings, aiRagMinScore: 0.65 }).aiRagMinScore).toBe(0.65);
+  });
+
   it("defaults the document outline to visible and preserves an explicit boolean", () => {
     const settings = useSettingsStore.getState().settings;
     const missing = normalizeSettings({ ...settings, showDocumentOutline: undefined as unknown as boolean });

@@ -18,17 +18,20 @@ interface BackupManagerModalProps {
 }
 
 export function BackupManagerModal({ open, onClose }: BackupManagerModalProps) {
-    const { t } = useTranslation(["modals"]);
+    const { t } = useTranslation(["modals", "common"]);
     const backupFiles = useSettingsStore((s) => s.backupFiles);
     const fetchBackups = useSettingsStore((s) => s.fetchBackups);
     const deleteBackup = useSettingsStore((s) => s.deleteBackup);
     const verifyBackup = useSettingsStore((s) => s.verifyBackup);
     const [checkingFilename, setCheckingFilename] = useState<string | null>(null);
+    const [loading, setLoading] = useState(false);
 
     useEffect(() => {
-        if (open) {
-            fetchBackups();
-        }
+        if (!open) return;
+        let active = true;
+        setLoading(true);
+        void Promise.resolve(fetchBackups()).catch(() => {}).finally(() => { if (active) setLoading(false); });
+        return () => { active = false; };
     }, [open, fetchBackups]);
 
     async function handleVerify(filename: string) {
@@ -45,7 +48,9 @@ export function BackupManagerModal({ open, onClose }: BackupManagerModalProps) {
     return (
         <Modal open={open} onClose={onClose} title={t("modals:backupManager.title")} maxWidth="max-w-lg">
             <div data-testid="backup-manager-modal" className="space-y-3">
-                {backupFiles.length === 0 ? (
+                {loading ? (
+                    <p data-testid="backup-loading" className="py-8 text-center text-sm text-[var(--muted)]">{t("common:buttons.loading")}</p>
+                ) : backupFiles.length === 0 ? (
                     <p data-testid="backup-empty" className="py-8 text-center text-sm text-[var(--muted)]">
                         {t("modals:backupManager.noBackups")}
                     </p>

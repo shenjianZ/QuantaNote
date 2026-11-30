@@ -7,14 +7,22 @@ use crate::error::AppError;
 use crate::services::settings_service;
 
 #[tauri::command]
-pub fn load_all_settings(db: State<'_, DbState>) -> Result<HashMap<String, String>, AppError> {
-    settings_service::load_all_settings(&db)
+pub async fn load_all_settings(
+    db: State<'_, DbState>,
+) -> Result<HashMap<String, String>, AppError> {
+    let db = db.inner().clone();
+    tokio::task::spawn_blocking(move || settings_service::load_all_settings(&db))
+        .await
+        .map_err(|e| AppError::Database(e.to_string()))?
 }
 
 #[tauri::command]
-pub fn save_settings(
+pub async fn save_settings(
     db: State<'_, DbState>,
     settings: HashMap<String, String>,
 ) -> Result<(), AppError> {
-    settings_service::save_settings(&db, settings)
+    let db = db.inner().clone();
+    tokio::task::spawn_blocking(move || settings_service::save_settings(&db, settings))
+        .await
+        .map_err(|e| AppError::Database(e.to_string()))?
 }

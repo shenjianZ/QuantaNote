@@ -99,5 +99,7 @@
   "webdavTestFailed": "WebDAV connection failed",
   "webdavSaved": "WebDAV config saved",
   "webdavClearPassword": "Clear password",
-  "webdavPasswordCleared": "WebDAV password cleared"
+  "webdavPasswordCleared": "WebDAV password cleared",
+  "webdavSnapshotTitle": "Remote snapshots ({{count}} kept)",
+  "webdavSnapshotLatest": "Last synced: {{time}}"
 }

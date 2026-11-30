@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Database, Download, FileText, RefreshCw, Settings2, Trash2, Upload } from "lucide-react";
 import { openPath } from "@tauri-apps/plugin-opener";
@@ -63,12 +63,21 @@ export function DataSection() {
     const updateAutoBackupConfig = useSettingsStore((s) => s.updateAutoBackupConfig);
     const triggerBackupNow = useSettingsStore((s) => s.triggerBackupNow);
     const fetchStorageConsistency = useSettingsStore((s) => s.fetchStorageConsistency);
+    useEffect(() => {
+        const store = useSettingsStore.getState();
+        void store.refreshDbSize();
+        void store.fetchDbPath();
+        void store.fetchBackupDirPath();
+        void store.fetchDiagnosticsPaths();
+        void fetchStorageConsistency();
+    }, [fetchStorageConsistency]);
     const repairStorageConsistency = useSettingsStore((s) => s.repairStorageConsistency);
     const clearSqlLogFile = useSettingsStore((s) => s.clearSqlLogFile);
 
     const [exportModalOpen, setExportModalOpen] = useState(false);
     const [importModalOpen, setImportModalOpen] = useState(false);
     const [backupManagerOpen, setBackupManagerOpen] = useState(false);
+    const [backingUp, setBackingUp] = useState(false);
     const [markdownExportOpen, setMarkdownExportOpen] = useState(false);
 
     async function copyPath(path: string) {
@@ -164,7 +173,10 @@ export function DataSection() {
                     </div>
                 )}
                 <SettingsRow label={t("settings:data.backupActions", { defaultValue: t("settings:data.backupManager") })}>
-                    <PrimaryButton data-testid="settings-backup-now-btn" onClick={() => triggerBackupNow()}>
+                    <PrimaryButton data-testid="settings-backup-now-btn" disabled={backingUp} onClick={() => {
+                        setBackingUp(true);
+                        void Promise.resolve(triggerBackupNow()).finally(() => setBackingUp(false));
+                    }}>
                         {t("settings:data.backupNow")}
                     </PrimaryButton>
                     <SecondaryButton data-testid="settings-backup-manager-btn" onClick={() => setBackupManagerOpen(true)}>

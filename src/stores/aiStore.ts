@@ -11,7 +11,7 @@ import { useToastStore } from "./toastStore";
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
     enabled: false,
-    endpoint: "https://api.openai.com/v1/chat/completions",
+    endpoint: "",
     model: "gpt-4o-mini",
     api_key_configured: false,
 };

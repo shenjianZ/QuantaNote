@@ -129,6 +129,7 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
   const [relatedNotes, setRelatedNotes] = useState<SearchResultDto[]>([]);
   const [relatedLoading, setRelatedLoading] = useState(false);
   const [stickToBottom, setStickToBottom] = useState(true);
+  const [retrievedExpanded, setRetrievedExpanded] = useState(false);
 
   // 加号菜单 / 引用选择器 / 模型选择 / 会话菜单 / 会话设置 浮层
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
@@ -629,8 +630,16 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
 
           {retrievedNotes.length > 0 && (
             <div className="flex flex-col gap-1" data-testid="doc-ai-chat-retrieved">
-              <p className="px-0.5 text-[10px] text-[var(--muted)]">
-                {t("document:chat.retrievedBanner", { count: retrievedNotes.length })}
+              <p className="flex items-center gap-1 px-0.5 text-[10px] text-[var(--muted)]">
+                <button
+                  type="button"
+                  className="flex items-center gap-1 hover:text-[var(--text)]"
+                  data-testid="doc-ai-chat-retrieved-toggle"
+                  onClick={() => setRetrievedExpanded((value) => !value)}
+                >
+                  {t("document:chat.retrievedBanner", { count: retrievedNotes.length })}
+                  <ChevronDown className={`h-3 w-3 transition-transform ${retrievedExpanded ? "rotate-180" : ""}`} />
+                </button>
               </p>
               <div className="flex flex-wrap gap-1">
                 {retrievedNotes.map((note) => (
@@ -646,6 +655,41 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
                   </button>
                 ))}
               </div>
+              {retrievedExpanded && (
+                <div className="flex flex-col gap-1.5 rounded-xl bg-[var(--field)] px-2.5 py-2" data-testid="doc-ai-chat-retrieved-detail">
+                  {retrievedNotes.map((note) => (
+                    <button
+                      key={`detail-${note.noteId}`}
+                      type="button"
+                      className="flex flex-col gap-0.5 rounded-lg px-1.5 py-1.5 text-left hover:bg-[var(--hover)]"
+                      onClick={() => onOpenNote?.(note.noteId)}
+                    >
+                      <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text)]">
+                        <span>[{note.refIndex}]</span>
+                        <span className="truncate">{note.title}</span>
+                        {note.source === "vector" && note.similarity != null && (
+                          <span className="ml-auto shrink-0 rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[9px] text-[var(--accent)]">
+                            {Math.round(note.similarity * 100)}%
+                          </span>
+                        )}
+                        {note.source === "keyword" && (
+                          <span className="ml-auto shrink-0 rounded-full bg-[var(--hover)] px-1.5 py-0.5 text-[9px]">
+                            {t("document:chat.sourceKeyword")}
+                          </span>
+                        )}
+                        {note.source === "hybrid" && (
+                          <span className="ml-auto shrink-0 rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[9px] text-[var(--accent)]">
+                            {t("document:chat.sourceHybrid")}
+                          </span>
+                        )}
+                      </span>
+                      {note.snippet && (
+                        <span className="line-clamp-2 text-[10px] leading-relaxed text-[var(--muted)]">{note.snippet}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

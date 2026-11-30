@@ -216,6 +216,18 @@ impl<S: WebDavStore> WebDavSyncTransport<S> {
     ) -> Result<CommitResult, AppError> {
         let (meta, meta_etag) = self.read_meta().await?;
 
+        // 删除传播：本次推送中的附件 tombstone → 删除远端 blob 文件（尽力而为）
+        for record in pending_records {
+            if record.table_name == "attachments"
+                && record.data.get("_deleted") == Some(&serde_json::json!(true))
+            {
+                let _ = self
+                    .store
+                    .delete(&self.attachment_path(&record.record_id))
+                    .await;
+            }
+        }
+
         // 新快照记录集 = 最新远端快照 ∪ 本次推送（推送覆盖同键记录，tombstone 也以记录形态覆盖）
         let mut records_map: HashMap<(String, String), SyncRecordPayload> = HashMap::new();
         let mut remote_snapshot: Option<WebdavSnapshot> = None;

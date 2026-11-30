@@ -118,6 +118,8 @@ export interface SqlLogSettings {
     maxLen: number;
 }
 
+export const DEFAULT_AI_RAG_MIN_SCORE = 0.3;
+
 const DEFAULTS: AppSettings = {
     fontFamily: "Noto Sans SC",
     fontMono: "JetBrains Mono",
@@ -129,7 +131,7 @@ const DEFAULTS: AppSettings = {
     aiChatModel: "",
     aiRagEnabled: false,
     aiRagTopK: 5,
-    aiRagMinScore: 0,
+    aiRagMinScore: DEFAULT_AI_RAG_MIN_SCORE,
     accentColor: "#386c5f",
     customAccentColors: [],
     minimizeToTray: true,
@@ -181,7 +183,10 @@ export function normalizeSettings(settings: AppSettings): AppSettings {
             : DEFAULTS.aiChatModel,
         aiRagEnabled: typeof settings.aiRagEnabled === "boolean" ? settings.aiRagEnabled : DEFAULTS.aiRagEnabled,
         aiRagTopK: Math.min(20, Math.max(1, Math.round(Number(settings.aiRagTopK)) || DEFAULTS.aiRagTopK)),
-        aiRagMinScore: Math.min(0.99, Math.max(0, Number(settings.aiRagMinScore) || DEFAULTS.aiRagMinScore)),
+        aiRagMinScore: Math.min(0.99, Math.max(0,
+            settings.aiRagMinScore != null && Number.isFinite(Number(settings.aiRagMinScore))
+                ? Number(settings.aiRagMinScore)
+                : DEFAULTS.aiRagMinScore)),
         accentColor: settings.accentColor,
         customAccentColors: Array.isArray(settings.customAccentColors)
             ? settings.customAccentColors

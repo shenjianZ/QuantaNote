@@ -104,7 +104,9 @@
     "retrievalFailed": "Full-library retrieval failed; this reply uses current context only",
     "ragToggle": "Search all notes",
     "ragOn": "On",
-    "ragOff": "Off"
+    "ragOff": "Off",
+    "sourceKeyword": "keyword",
+    "sourceHybrid": "hybrid"
   },
   "outline": {
     "title": "Outline",
@@ -130,6 +132,8 @@
     "menuHtml": "Export HTML page",
     "menuImage": "Export image (PNG)",
     "menuPdf": "Export PDF",
+    "success": "Note exported successfully",
+    "failed": "Failed to export note",
     "pdfWorking": "Generating PDF…",
     "mdAttachmentsExported": "Exported {{count}} attachments to the _assets folder"
   }

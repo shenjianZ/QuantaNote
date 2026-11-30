@@ -7,7 +7,8 @@
     "ai": "AI Service",
     "data": "Data & Backup",
     "sync": "Sync",
-    "about": "About"
+    "about": "About",
+    "knowledge": "Knowledge Base"
   },
   "editor": {
     "description": "Content width, sidebar panel, and font preferences"
@@ -30,6 +31,14 @@
     "testConnection": "Test connection",
     "testSuccess": "Connected — model list available",
     "apiKeyTitle": "API Key Management",
+    "apiKeyEmpty": "No keys added yet",
+    "apiKeyLegacy": "Existing key",
+    "apiKeyActive": "In use",
+    "apiKeySelect": "Use this key",
+    "apiKeyName": "Key name (optional)",
+    "apiKeyDefaultName": "Key {{count}}",
+    "apiKeyAdd": "Add key",
+    "apiKeyDeleteConfirm": "Delete key “{{name}}”?",
     "apiKeyStatus": "Key status",
     "apiKeyConfigured": "Configured",
     "apiKeyNotConfigured": "Not configured",
@@ -60,7 +69,9 @@
     "embeddingImportDesc": "Offline: pick a folder containing the model files (model.safetensors / tokenizer.json / config.json)",
     "embeddingImported": "Model imported",
     "embeddingCancelBtn": "Cancel",
-    "embeddingCancelled": "Cancelled; indexed {{count}} notes so far"
+    "embeddingCancelled": "Cancelled; indexed {{count}} notes so far",
+    "embeddingDownloadCancelled": "Download cancelled, progress kept; the next download resumes from breakpoint",
+    "embeddingFailedNotes": ", {{count}} failed (see logs)"
   },
   "appearance": {
     "description": "Theme, language, accent color, and window behavior",
@@ -187,7 +198,7 @@
     "remoteBackupNeverUploaded": "Never uploaded",
     "remoteBackupLastError": "Most recent remote upload failed",
     "aiSummary": "AI Summary",
-    "aiSummaryDesc": "Only when you click “AI Summary” in the editor, the current note title and body are sent; nothing is uploaded automatically, and attachments, PDFs, and OCR content are not read. For Zhipu GLM Coding Plan, use https://open.bigmodel.cn/api/coding/paas/v4 and a key issued by the corresponding personal or team coding plan.",
+    "aiSummaryDesc": "Only when you click “AI Summary” in the editor, the current note title and body are sent; nothing is uploaded automatically, and attachments, PDFs, and OCR content are not read. Enter the API address and key for your AI service.",
     "enableAiSummary": "Enable AI summary",
     "aiEndpoint": "AI endpoint",
     "aiModel": "Model name",
@@ -279,5 +290,27 @@
   "localeOptions": {
     "zh-CN": "简体中文",
     "en": "English"
+  },
+  "knowledge": {
+    "currentNoteChunks": "Current note chunks {{count}}",
+    "loadError": "Could not load. Please retry.",
+    "showMore": "Show more",
+    "description": "Full-library Q&A (RAG): model, vector index and retrieval params",
+    "ragGroup": "Full-library Q&A",
+    "modelGroup": "Local embedding model",
+    "indexGroup": "Vector index",
+    "indexDetails": "Index details",
+    "indexStats": "Index stats",
+    "indexStatsValue": "{{indexed}} indexed · {{missing}} missing · {{excluded}} excluded · {{chunks}} chunks",
+    "indexListTitle": "Index details ({{count}} notes)",
+    "indexListEmpty": "No notes yet",
+    "notIndexed": "Not indexed",
+    "backfillOne": "Index",
+    "backfillMissing": "Index all missing",
+    "chunkCount": "{{count}} chunks",
+    "excludedHint": "Excluded notes",
+    "excludedHintDesc": "Notes marked rag: false in frontmatter are excluded; toggle in note properties panel",
+    "excludedCount": "{{count}} notes",
+    "embeddingItemBackfilled": "Vector updated for \"{{title}}\""
   }
 }

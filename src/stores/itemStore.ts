@@ -37,8 +37,11 @@ interface ItemState {
   trashItems: TrashItemDto[];
   libraryTotal: number;
   libraryLoadingMore: boolean;
+  /** 全库（非回收站）条目总数；状态栏展示用 */
+  itemCount: number | null;
   loading: boolean;
   error: string | null;
+  fetchItemCount: () => Promise<void>;
   fetchItems: (itemType?: string) => Promise<void>;
   fetchLibraryData: (options?: ItemPageOptions, append?: boolean) => Promise<LibraryResult>;
   setItemTagNames: (id: string, names: string[]) => void;
@@ -67,8 +70,18 @@ export const useItemStore = create<ItemState>((set, get) => ({
   trashItems: [],
   libraryTotal: 0,
   libraryLoadingMore: false,
+  itemCount: null,
   loading: false,
   error: null,
+
+  fetchItemCount: async () => {
+    try {
+      const count = await invoke<number>("get_item_count");
+      set({ itemCount: count });
+    } catch {
+      // 状态栏计数失败静默，保持上次值
+    }
+  },
 
   fetchItems: async (itemType) => {
     set({ loading: true, error: null });
@@ -147,7 +160,10 @@ export const useItemStore = create<ItemState>((set, get) => ({
         itemType,
         content: content ?? null,
       });
-      set((state) => ({ items: [item, ...state.items] }));
+      set((state) => ({
+        items: [item, ...state.items],
+        itemCount: state.itemCount == null ? state.itemCount : state.itemCount + 1,
+      }));
       return item;
     } catch (e) {
       set({ error: String(e) });
@@ -178,6 +194,7 @@ export const useItemStore = create<ItemState>((set, get) => ({
       set((state) => ({
         items: state.items.filter((i) => i.id !== id),
         selectedItem: state.selectedItem?.id === id ? null : state.selectedItem,
+        itemCount: state.itemCount == null ? state.itemCount : state.itemCount - 1,
       }));
     } catch (e) {
       set({ error: String(e) });
@@ -219,6 +236,7 @@ export const useItemStore = create<ItemState>((set, get) => ({
       set((state) => ({
         items: [restored, ...state.items.filter((item) => item.id !== id)],
         trashItems: state.trashItems.filter((trashItem) => trashItem.item.id !== id),
+        itemCount: state.itemCount == null ? state.itemCount : state.itemCount + 1,
       }));
     } catch (e) {
       set({ error: String(e) });

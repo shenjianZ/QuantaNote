@@ -218,6 +218,7 @@ export function QuantaNoteApp() {
     const {
         items: dbItems,
         fetchItems,
+        itemCount: dbItemCount,
         selectedItem: selectedDbItem,
         getItem,
         createItem,
@@ -241,6 +242,8 @@ export function QuantaNoteApp() {
         useAppStore.getState().init();
         useSettingsStore.getState().init().finally(() => setInitDone(true));
         useSyncStore.getState().init();
+        // 状态栏总数与页面路由无关，挂载即取（记录库页不走 fetchItems）
+        useItemStore.getState().fetchItemCount().catch(() => {});
     }, []);
 
     useEffect(() => {
@@ -257,6 +260,7 @@ export function QuantaNoteApp() {
     useEffect(() => {
         function handleE2eDataChanged() {
             fetchItems().catch(() => {});
+            useItemStore.getState().fetchItemCount().catch(() => {});
         }
 
         window.addEventListener(
@@ -1003,7 +1007,7 @@ export function QuantaNoteApp() {
             onNavigate={navigate}
             onOpenCommandPalette={openPalette}
             onNewNote={handleCreateNote}
-            itemCount={dbItems.length}
+            itemCount={dbItemCount ?? undefined}
         >
             {currentPage === "workspace" && (
                 <WorkspacePage

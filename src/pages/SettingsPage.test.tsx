@@ -5,6 +5,7 @@ import { SettingsPage } from "./SettingsPage";
 import { useSettingsStore } from "../stores/settingsStore";
 import { DEFAULT_AI_CONFIG, useAiStore } from "../stores/aiStore";
 import { DEFAULT_SHORTCUTS } from "../utils/shortcutRegistry";
+import { mockIPC } from "@tauri-apps/api/mocks";
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
     openPath: vi.fn(),
@@ -116,6 +117,43 @@ describe("SettingsPage", () => {
         setup(<SettingsPage />);
         expect(screen.getAllByText("外观").length).toBeGreaterThan(0);
         expect(screen.getByText("强调色")).toBeInTheDocument();
+    });
+
+    it("仅在打开备份管理器时加载备份列表", async () => {
+        const store = useSettingsStore.getState();
+        const { user } = setup(<SettingsPage />);
+        expect(store.fetchBackups).not.toHaveBeenCalled();
+        expect(store.refreshDbSize).not.toHaveBeenCalled();
+        await user.click(screen.getByTestId("settings-nav-5"));
+        expect(store.refreshDbSize).toHaveBeenCalled();
+        expect(store.fetchBackups).not.toHaveBeenCalled();
+        await user.click(screen.getByTestId("settings-backup-manager-btn"));
+        expect(store.fetchBackups).toHaveBeenCalledTimes(1);
+    });
+
+    it("备份列表读取期间显示加载状态", async () => {
+        let finish!: () => void;
+        useSettingsStore.setState({ fetchBackups: vi.fn(() => new Promise<void>((resolve) => { finish = resolve; })) });
+        const { user } = setup(<SettingsPage />);
+        await user.click(screen.getByTestId("settings-nav-5"));
+        await user.click(screen.getByTestId("settings-backup-manager-btn"));
+        expect(screen.getByTestId("backup-loading")).toBeInTheDocument();
+        finish();
+        expect(await screen.findByTestId("backup-empty")).toBeInTheDocument();
+    });
+
+    it("手动备份完成前不能重复启动", async () => {
+        let finish!: () => void;
+        const triggerBackupNow = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+        useSettingsStore.setState({ triggerBackupNow });
+        const { user } = setup(<SettingsPage />);
+        await user.click(screen.getByTestId("settings-nav-5"));
+        const button = screen.getByTestId("settings-backup-now-btn");
+        await user.click(button);
+        expect(button).toBeDisabled();
+        expect(triggerBackupNow).toHaveBeenCalledTimes(1);
+        finish();
+        await vi.waitFor(() => expect(button).not.toBeDisabled());
     });
 
     it("updates the shared content width setting from a preset", async () => {
@@ -284,7 +322,7 @@ describe("SettingsPage", () => {
         });
         const { user } = setup(<SettingsPage />);
 
-        await user.click(screen.getByTestId("settings-nav-5"));
+        await user.click(screen.getByTestId("settings-nav-6"));
         await user.click(screen.getByTestId("remote-backup-config-btn"));
         await user.type(screen.getByTestId("remote-backup-endpoint"), "https://dav.example.com/dav");
         await user.type(screen.getByTestId("remote-backup-password"), "secret");
@@ -305,10 +343,18 @@ describe("SettingsPage", () => {
     });
 
     it("configures AI summary and stores the API key separately", async () => {
+        const addedKey = vi.fn();
+        mockIPC((cmd, args) => {
+            if (cmd === "list_ai_api_keys") return [];
+            if (cmd === "add_ai_api_key") { addedKey(args); return null; }
+            return null;
+        });
         const { user } = setup(<SettingsPage />);
 
         await user.click(screen.getByText("AI 服务"));
         await user.click(screen.getByTestId("ai-summary-toggle"));
+        expect(screen.getByTestId("ai-summary-endpoint")).toHaveValue("");
+        expect(screen.getByTestId("ai-summary-endpoint")).not.toHaveAttribute("placeholder");
         expect(updateAiConfigMock).toHaveBeenCalledWith(
             expect.objectContaining({ enabled: true }),
         );
@@ -323,8 +369,9 @@ describe("SettingsPage", () => {
 
         // API 密钥经密钥对话框保存
         await user.click(screen.getByTestId("ai-api-key-manage-btn"));
+        await screen.findByTestId("ai-api-key-list");
         await user.type(screen.getByTestId("ai-summary-api-key"), "sk-test");
         await user.click(screen.getByTestId("ai-summary-save-key-btn"));
-        expect(saveAiApiKeyMock).toHaveBeenCalledWith("sk-test");
+        expect(addedKey).toHaveBeenCalledWith({ name: "密钥 1", apiKey: "sk-test" });
     });
 });

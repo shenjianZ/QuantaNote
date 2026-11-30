@@ -2,17 +2,22 @@
 //!
 //! typst 以库形式嵌入（纯 Rust 链路），中文字体走系统字体扫描
 //! （Windows 微软雅黑 / macOS 苹方 / Linux 与 Android Noto Sans CJK）。
-//! 附件图片以字节注入 typst 文件系统（assets/<attachment_id>）。
+//! 性能关键点：**TypstEngine 全局缓存**（字体扫描数秒，只做一次），
+//! 标题/日期/正文经 sys.inputs 传入，附件图片由文件系统 resolver 相对数据目录原位解析。
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use crate::db::DbState;
 use crate::error::AppError;
-use crate::services::data_io_service::resolve_safe_attachment_path;
 use crate::services::markdown_io_service::strip_markdown_frontmatter;
 use crate::services::storage_service;
 use crate::utils::paths;
 
 // ---------- markdown → typst 转换 ----------
 
+#[cfg(test)]
 fn escape_typst_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -45,93 +50,121 @@ fn escape_typst_raw(text: &str) -> String {
 }
 
 /// 行内元素转换：`code`、**粗体**、~~删除线~~、![图片](attachment://)、[链接](url)、$公式$ 原文保留。
-fn inline_to_typst(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
+///
+/// 以"剩余字符串"滑动游标实现（避免字节/字符索引混用导致中文多字节错位）。
+/// 行内附件图片命中 `attachment_paths` 时输出数据目录相对路径的 #box[image]，否则退化占位说明。
+fn inline_to_typst(text: &str, attachment_paths: &HashMap<String, String>) -> String {
+    let mut rest = text;
     let mut out = String::with_capacity(text.len());
-    let mut index = 0usize;
 
-    while index < chars.len() {
-        let rest: String = chars[index..].iter().collect();
-        if rest.starts_with('`') {
-            if let Some(end) = rest[1..].find('`') {
-                let code: String = rest[1..1 + end].to_string();
-                out.push_str(&format!("#raw(\"{}\")", escape_typst_raw(&code)));
-                index += end + 2;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('`') {
+            if let Some(end) = after.find('`') {
+                out.push_str(&format!("#raw(\"{}\")", escape_typst_raw(&after[..end])));
+                rest = &after[end + 1..];
                 continue;
             }
         }
         // 删除线 ~~text~~ → #strike[text]（~ 在 typst 中是转义字符，需先拦截）
-        if rest.starts_with("~~") {
-            if let Some(end) = rest[2..].find("~~") {
-                let inner: String = rest[2..2 + end].to_string();
+        if let Some(after) = rest.strip_prefix("~~") {
+            if let Some(end) = after.find("~~") {
                 out.push_str("#strike[");
-                out.push_str(&inline_to_typst(&inner));
+                out.push_str(&inline_to_typst(&after[..end], attachment_paths));
                 out.push(']');
-                index += end + 4;
+                rest = &after[end + 2..];
                 continue;
             }
         }
         // 行内附件图片：与链接语法同形，需在 [ 链接分支之前拦截
-        if rest.starts_with("![") {
-            if let Some(label_end) = rest[2..].find("](") {
-                if let Some(url_end_rel) = rest[label_end + 4..].find(')') {
-                    let alt: String = rest[2..2 + label_end].to_string();
-                    let source = &rest[label_end + 4..label_end + 4 + url_end_rel];
-                    if let Some(id) = attachment_id_from_source(source) {
-                        out.push_str(&format!("#box[image(\"assets/{}\", width: 38%)]", id));
-                    } else {
-                        // 外链图片无法注入字节，保留说明文字
-                        out.push_str(&format!("#emph[图: {}]", inline_to_typst(&alt)));
+        if let Some(after_bang) = rest.strip_prefix("![") {
+            if let Some(label_end) = after_bang.find("](") {
+                let alt = &after_bang[..label_end];
+                let after_label = &after_bang[label_end + 2..];
+                if let Some(url_end) = after_label.find(')') {
+                    let source = &after_label[..url_end];
+                    match attachment_id_from_source(source)
+                        .and_then(|id| attachment_paths.get(&id).map(|p| (id, p.clone())))
+                    {
+                        Some((_, relative)) => {
+                            out.push_str(&format!(
+                                "#box[image(\"{}\", width: 38%)]",
+                                escape_typst_raw(&relative)
+                            ));
+                        }
+                        None => {
+                            // 附件缺失或外链图片，保留说明文字
+                            out.push_str(&format!(
+                                "#emph[图: {}]",
+                                inline_to_typst(alt, attachment_paths)
+                            ));
+                        }
                     }
-                    index += label_end + 4 + url_end_rel + 1;
+                    rest = &after_label[url_end + 1..];
                     continue;
                 }
             }
         }
-        if rest.starts_with("**") {
-            if let Some(end) = rest[2..].find("**") {
-                let inner: String = rest[2..2 + end].to_string();
+        if let Some(after) = rest.strip_prefix("**") {
+            if let Some(end) = after.find("**") {
                 out.push('*');
-                out.push_str(&inline_to_typst(&inner));
+                out.push_str(&inline_to_typst(&after[..end], attachment_paths));
                 out.push('*');
-                index += end + 4;
+                rest = &after[end + 2..];
                 continue;
             }
         }
-        if rest.starts_with('$') {
-            if let Some(end) = rest[1..].find('$') {
-                let formula: String = rest[1..1 + end].to_string();
+        if let Some(after) = rest.strip_prefix('$') {
+            if let Some(end) = after.find('$') {
+                let formula = &after[..end];
                 // KaTeX 与 typst math 语法不完全兼容，原文保留为等宽展示
                 out.push_str(&format!(
                     "#raw(\"{}\", block: true)",
-                    escape_typst_raw(&formula)
+                    escape_typst_raw(formula)
                 ));
-                index += end + 2;
+                rest = &after[end + 1..];
                 continue;
             }
         }
-        if rest.starts_with('[') {
-            if let Some(label_end) = rest.find(']') {
-                if rest[label_end..].starts_with("](") {
-                    if let Some(url_end_rel) = rest[label_end + 2..].find(')') {
-                        let label: String = rest[1..label_end].to_string();
-                        let url: String =
-                            rest[label_end + 2..label_end + 2 + url_end_rel].to_string();
+        if let Some(after) = rest.strip_prefix('[') {
+            if let Some(label_end) = after.find(']') {
+                if let Some(after_label) = after[label_end..].strip_prefix("](") {
+                    if let Some(url_end) = after_label.find(')') {
+                        let label = &after[..label_end];
+                        let url = &after_label[..url_end];
                         out.push_str(&format!(
                             "#link(\"{}\")[{}]",
-                            escape_typst_raw(&url),
-                            inline_to_typst(&label)
+                            escape_typst_raw(url),
+                            inline_to_typst(label, attachment_paths)
                         ));
-                        index += label_end + 2 + url_end_rel + 1;
+                        rest = &after_label[url_end + 1..];
                         continue;
                     }
                 }
             }
         }
-        // 单字符斜体/普通文本：斜体标记按普通转义处理，避免误吞
-        let c = chars[index];
-        out.push_str(&escape_typst_text(&c.to_string()));
-        index += 1;
+        // 单字符普通文本
+        let ch = rest.chars().next().expect("non-empty rest");
+        if matches!(
+            ch,
+            '\\' | '#'
+                | '$'
+                | '*'
+                | '_'
+                | '`'
+                | '['
+                | ']'
+                | '@'
+                | '\''
+                | '"'
+                | '<'
+                | '>'
+                | '~'
+                | '/'
+        ) {
+            out.push('\\');
+        }
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
     }
     out
 }
@@ -156,7 +189,11 @@ fn is_separator_row(cells: &[String]) -> bool {
         })
 }
 
-fn flush_table(out: &mut String, rows: &mut Vec<Vec<String>>) {
+fn flush_table(
+    out: &mut String,
+    rows: &mut Vec<Vec<String>>,
+    attachment_paths: &HashMap<String, String>,
+) {
     if rows.is_empty() {
         return;
     }
@@ -165,7 +202,7 @@ fn flush_table(out: &mut String, rows: &mut Vec<Vec<String>>) {
     for row in rows.iter() {
         for column in 0..columns {
             let cell = row.get(column).cloned().unwrap_or_default();
-            cells.push_str(&format!("[{}], ", inline_to_typst(&cell)));
+            cells.push_str(&format!("[{}], ", inline_to_typst(&cell, attachment_paths)));
         }
     }
     let cells = cells.trim_end_matches(", ");
@@ -187,7 +224,11 @@ fn attachment_id_from_source(source: &str) -> Option<String> {
 }
 
 /// Markdown → typst 源码正文（标题/列表/引用/代码块/表格/图片/行内元素）。
-pub fn markdown_to_typst(content: &str) -> String {
+///
+/// `attachment_paths`：attachment_id → 相对数据目录的文件路径（如 `attachments/<item>/<file>`）。
+/// 命中的图片生成 `#image("<相对路径>")`（由引擎的文件系统 resolver 相对数据目录解析）；
+/// 缺失/外链图片输出斜体占位说明。
+pub fn markdown_to_typst(content: &str, attachment_paths: &HashMap<String, String>) -> String {
     let body = strip_markdown_frontmatter(content);
     let mut out = String::new();
     let mut in_fence = false;
@@ -197,11 +238,15 @@ pub fn markdown_to_typst(content: &str) -> String {
         let trimmed = line.trim_start();
 
         if trimmed.starts_with("```") {
-            flush_table(&mut out, &mut table_rows);
+            flush_table(&mut out, &mut table_rows, attachment_paths);
             if in_fence {
                 out.push_str("```\n");
             } else {
                 let language = trimmed[3..].trim();
+                // mermaid/flowchart 图表在 typst 中无法渲染：先给提示行再保留源码
+                if language == "mermaid" || language == "flowchart" {
+                    out.push_str("#text(size: 9pt, fill: luma(130))[📌 图表（mermaid）在 PDF 导出中未渲染，源码保留如下]\n");
+                }
                 out.push_str(&format!("```{}\n", language));
             }
             in_fence = !in_fence;
@@ -222,7 +267,7 @@ pub fn markdown_to_typst(content: &str) -> String {
             table_rows.push(cells);
             continue;
         }
-        flush_table(&mut out, &mut table_rows);
+        flush_table(&mut out, &mut table_rows, attachment_paths);
 
         // 标题（# 到 ######）
         if trimmed.starts_with('#') {
@@ -231,7 +276,7 @@ pub fn markdown_to_typst(content: &str) -> String {
                 let rest = trimmed[level..].trim_start();
                 out.push_str(&"=".repeat(level));
                 out.push(' ');
-                out.push_str(&inline_to_typst(rest));
+                out.push_str(&inline_to_typst(rest, attachment_paths));
                 out.push('\n');
                 continue;
             }
@@ -239,36 +284,42 @@ pub fn markdown_to_typst(content: &str) -> String {
 
         // 引用
         if let Some(rest) = trimmed.strip_prefix('>') {
-            out.push_str(&format!("#quote[{}]\n", inline_to_typst(rest.trim())));
+            out.push_str(&format!(
+                "#quote[{}]\n",
+                inline_to_typst(rest.trim(), attachment_paths)
+            ));
             continue;
         }
 
-        // 整行图片（附件引用 → assets 注入路径）
+        // 整行图片（附件引用 → 数据目录内相对路径）
         if trimmed.starts_with("![") && trimmed.ends_with(')') && trimmed.contains("](") {
             let rest = &trimmed[2..];
             if let Some(label_end) = rest.find("](") {
                 let alt = &rest[..label_end];
                 let source = rest[label_end + 2..].trim_end_matches(')');
-                if let Some(id) = source
+                let id = source
                     .to_ascii_lowercase()
                     .strip_prefix("attachment://")
                     .map(|_| attachment_id_from_source(source))
-                    .flatten()
-                {
+                    .flatten();
+                if let Some(relative) = id.as_deref().and_then(|id| attachment_paths.get(id)) {
                     out.push_str(&format!(
-                        "#align(center)[#image(\"assets/{}\", width: 82%)]\n",
-                        id
+                        "#align(center)[#image(\"{}\", width: 82%)]\n",
+                        escape_typst_raw(relative)
                     ));
                     if !alt.is_empty() {
                         out.push_str(&format!(
                             "#align(center)[#text(size: 9pt, fill: luma(130))[{}]]\n",
-                            inline_to_typst(alt)
+                            inline_to_typst(alt, attachment_paths)
                         ));
                     }
                     continue;
                 }
-                // 外链图片无法注入字节，保留说明文字
-                out.push_str(&format!("#emph[图: {}]\n", inline_to_typst(alt)));
+                // 附件缺失或外链图片，保留说明文字
+                out.push_str(&format!(
+                    "#emph[图: {}]\n",
+                    inline_to_typst(alt, attachment_paths)
+                ));
                 continue;
             }
         }
@@ -296,7 +347,7 @@ pub fn markdown_to_typst(content: &str) -> String {
             if !checkbox.is_empty() {
                 out.push_str(checkbox);
             }
-            out.push_str(&inline_to_typst(rest));
+            out.push_str(&inline_to_typst(rest, attachment_paths));
             out.push('\n');
             continue;
         }
@@ -305,7 +356,7 @@ pub fn markdown_to_typst(content: &str) -> String {
             let rest = &trimmed[ordered.len() + 2..];
             out.push_str(&nest_indent);
             out.push_str("+ ");
-            out.push_str(&inline_to_typst(rest));
+            out.push_str(&inline_to_typst(rest, attachment_paths));
             out.push('\n');
             continue;
         }
@@ -313,43 +364,74 @@ pub fn markdown_to_typst(content: &str) -> String {
         if trimmed.is_empty() {
             out.push('\n');
         } else {
-            out.push_str(&inline_to_typst(trimmed));
+            out.push_str(&inline_to_typst(trimmed, attachment_paths));
             out.push('\n');
         }
     }
-    flush_table(&mut out, &mut table_rows);
+    flush_table(&mut out, &mut table_rows, attachment_paths);
     if in_fence {
         out.push_str("```\n");
     }
     out
 }
 
-fn build_typst_source(title: &str, date: &str, body: &str) -> String {
-    format!(
-        r#"#set page(paper: "a4", margin: (x: 2.2cm, y: 2.6cm), numbering: "1")
+/// 固定模板：标题/日期/正文经 sys.inputs 传入（正文为生成的 typst 源码字符串，eval 执行），
+/// 引擎（含字体扫描结果）因此可以全局缓存复用。
+const PDF_TEMPLATE: &str = r#"#let d = sys.inputs
+#set page(paper: "a4", margin: (x: 2.2cm, y: 2.6cm), numbering: "1")
 #set text(font: ("Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Helvetica", "Arial"), size: 11pt, lang: "zh", region: "cn")
 #set par(justify: true, leading: 0.75em)
-#align(center, text(size: 19pt, weight: 700)[{}])
-#align(center, text(size: 9pt, fill: luma(130))[{}])
+#align(center, text(size: 19pt, weight: 700)[#d.title])
+#align(center, text(size: 9pt, fill: luma(130))[#d.date])
 #v(0.9em)
 #line(length: 100%, stroke: 0.6pt + luma(210))
 #v(0.4em)
-{}
-"#,
-        escape_typst_text(title),
-        escape_typst_text(date),
-        body
-    )
+#eval(d.body, mode: "markup")
+"#;
+
+/// 引擎缓存：字体扫描（数秒，Windows 上逐个解析系统字体）只在首次导出时执行一次。
+static PDF_ENGINE: OnceLock<
+    Mutex<Option<typst_as_lib::TypstEngine<typst_as_lib::TypstTemplateMainFile>>>,
+> = OnceLock::new();
+
+fn get_pdf_engine() -> Result<
+    std::sync::MutexGuard<
+        'static,
+        Option<typst_as_lib::TypstEngine<typst_as_lib::TypstTemplateMainFile>>,
+    >,
+    AppError,
+> {
+    let cell = PDF_ENGINE.get_or_init(|| Mutex::new(None));
+    cell.lock().map_err(|e| AppError::SyncError(e.to_string()))
 }
 
-/// 单篇笔记导出 PDF。
+fn init_pdf_engine() -> typst_as_lib::TypstEngine<typst_as_lib::TypstTemplateMainFile> {
+    typst_as_lib::TypstEngine::builder()
+        .main_file(PDF_TEMPLATE)
+        .search_fonts_with(
+            typst_as_lib::typst_kit_options::TypstKitFontOptions::default()
+                .include_system_fonts(true),
+        )
+        // 附件图片相对数据目录解析：正文生成的 image 路径即 attachments/<item>/<file>
+        // 不缓存文件字节，避免同一路径的附件更新后仍导出旧图片。
+        .add_file_resolver(typst_as_lib::file_resolver::FileSystemResolver::new(
+            paths::quantanote_dir(),
+        ))
+        // 保留最近几次编译使用的排版缓存，避免每次导出都从头排版。
+        .comemo_evict_max_age(Some(5))
+        .build()
+}
+
+/// 单篇笔记导出 PDF。首跑含字体扫描（秒级），后续导出复用缓存的引擎，只做排版。
 pub fn export_note_pdf_blocking(db: &DbState, item_id: &str, path: &str) -> Result<(), AppError> {
+    let total_start = Instant::now();
+    let mut stage = Instant::now();
     let item = crate::repositories::item_repository::get_item(db, item_id)?;
     let content = item.content.clone();
     let title = item.title.clone();
 
-    // 收集正文引用的附件字节，注入 typst 文件系统
-    let mut assets: Vec<(String, std::borrow::Cow<'static, [u8]>)> = Vec::new();
+    // attachment_id → 相对数据目录路径（图片原位解析，不再整读字节注入）
+    let mut attachment_paths: HashMap<String, String> = HashMap::new();
     let data_dir = paths::quantanote_dir();
     for reference in storage_service::collect_attachment_references(&content) {
         let file_path: Option<String> = {
@@ -364,49 +446,59 @@ pub fn export_note_pdf_blocking(db: &DbState, item_id: &str, path: &str) -> Resu
             )
             .ok()
         };
-        let file_path = match file_path {
-            Some(path) => path,
-            None => continue,
-        };
-        if let Ok(full) = resolve_safe_attachment_path(&data_dir, &file_path) {
-            if let Ok(bytes) = std::fs::read(&full) {
-                assets.push((
-                    format!("assets/{}", reference),
-                    std::borrow::Cow::Owned(bytes),
-                ));
+        if let Some(file_path) = file_path {
+            if let Ok(full) = crate::services::data_io_service::resolve_safe_attachment_path(
+                &data_dir, &file_path,
+            ) {
+                if full.is_file() {
+                    attachment_paths.insert(reference, file_path.replace('\\', "/"));
+                }
             }
         }
     }
 
-    let body = markdown_to_typst(&content);
+    let read_elapsed = stage.elapsed();
+    stage = Instant::now();
+    let body = markdown_to_typst(&content, &attachment_paths);
     let date = chrono::Local::now().format("%Y年%m月%d日").to_string();
-    let source = build_typst_source(&title, &date, &body);
+    let inputs = typst::foundations::dict! {
+        "title" => title,
+        "date" => date,
+        "body" => body,
+    };
 
-    let assets: Vec<(&str, Vec<u8>)> = assets
-        .iter()
-        .map(|(name, bytes)| (name.as_str(), bytes.to_vec()))
-        .collect();
-    let engine = typst_as_lib::TypstEngine::builder()
-        .main_file(source)
-        .search_fonts_with(
-            typst_as_lib::typst_kit_options::TypstKitFontOptions::default()
-                .include_system_fonts(true),
-        )
-        .with_static_file_resolver(assets)
-        .build();
+    let convert_elapsed = stage.elapsed();
+    stage = Instant::now();
+    let mut guard = get_pdf_engine()?;
+    let lock_elapsed = stage.elapsed();
+    stage = Instant::now();
+    if guard.is_none() {
+        *guard = Some(init_pdf_engine());
+    }
+    let init_elapsed = stage.elapsed();
+    let engine = guard.as_ref().expect("engine initialized");
 
-    let compile_result = engine.compile();
-    let document = compile_result
+    stage = Instant::now();
+    let compile_result = engine.compile_with_input(inputs);
+    let document: typst_layout::PagedDocument = compile_result
         .output
         .map_err(|error| AppError::Validation(format!("PDF 排版失败: {:?}", error)))?;
+    let compile_elapsed = stage.elapsed();
+    drop(guard);
+    stage = Instant::now();
     let pdf = typst_pdf::pdf(&document, &Default::default())
         .map_err(|error| AppError::Validation(format!("PDF 生成失败: {:?}", error)))?;
+    let pdf_elapsed = stage.elapsed();
+    stage = Instant::now();
     if let Some(parent) = std::path::Path::new(path).parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| AppError::Io(e.to_string()))?;
         }
     }
     std::fs::write(path, pdf).map_err(|e| AppError::Io(e.to_string()))?;
+    #[cfg(test)]
+    eprintln!("PDF timings: read={read_elapsed:?}, convert={convert_elapsed:?}, lock={lock_elapsed:?}, init={init_elapsed:?}, compile={compile_elapsed:?}, pdf={pdf_elapsed:?}, write={:?}, total={:?}", stage.elapsed(), total_start.elapsed());
+    log::debug!("PDF export timings: read={read_elapsed:?}, convert={convert_elapsed:?}, lock={lock_elapsed:?}, init={init_elapsed:?}, compile={compile_elapsed:?}, pdf={pdf_elapsed:?}, write={:?}, total={:?}", stage.elapsed(), total_start.elapsed());
     Ok(())
 }
 
@@ -422,19 +514,25 @@ mod tests {
 
     #[test]
     fn inline_converts_code_bold_link_and_formula() {
-        assert_eq!(inline_to_typst("`x = 1`"), "#raw(\"x = 1\")");
-        assert_eq!(inline_to_typst("**重要**"), "*重要*");
         assert_eq!(
-            inline_to_typst("[官网](https://example.com)"),
+            inline_to_typst("`x = 1`", &HashMap::new()),
+            "#raw(\"x = 1\")"
+        );
+        assert_eq!(inline_to_typst("**重要**", &HashMap::new()), "*重要*");
+        assert_eq!(
+            inline_to_typst("[官网](https://example.com)", &HashMap::new()),
             "#link(\"https://example.com\")[官网]"
         );
-        assert_eq!(inline_to_typst("$x^2$"), "#raw(\"x^2\", block: true)");
+        assert_eq!(
+            inline_to_typst("$x^2$", &HashMap::new()),
+            "#raw(\"x^2\", block: true)"
+        );
     }
 
     #[test]
     fn block_elements_convert_headings_lists_quotes_tables() {
         let markdown = "---\nstatus: done\n---\n# 标题\n\n- 甲项\n- 乙项\n\n1. 第一\n2. 第二\n\n> 引用内容\n\n| 列A | 列B |\n| --- | --- |\n| 1 | 2 |\n";
-        let typst = markdown_to_typst(markdown);
+        let typst = markdown_to_typst(markdown, &HashMap::new());
         assert!(typst.contains("= 标题"));
         assert!(typst.contains("- 甲项"));
         assert!(typst.contains("+ 第一"));
@@ -447,36 +545,54 @@ mod tests {
     #[test]
     fn fenced_code_passes_through() {
         let markdown = "```rust\nfn main() {}\n```";
-        let typst = markdown_to_typst(markdown);
+        let typst = markdown_to_typst(markdown, &HashMap::new());
         assert!(typst.contains("```rust\nfn main() {}\n```"));
     }
 
     #[test]
-    fn attachment_image_becomes_injected_asset() {
+    fn attachment_image_uses_data_dir_relative_path() {
         let markdown = "![示意图](attachment://att-abc123)";
-        let typst = markdown_to_typst(markdown);
-        assert!(typst.contains("#image(\"assets/att-abc123\", width: 82%)"));
+        let mut paths = HashMap::new();
+        paths.insert(
+            "att-abc123".to_string(),
+            "attachments/item-1/att-abc12-图.png".to_string(),
+        );
+        let typst = markdown_to_typst(markdown, &paths);
+        assert!(typst.contains("#image(\"attachments/item-1/att-abc12-图.png\", width: 82%)"));
         assert!(typst.contains("示意图"));
+        // 缺失附件映射时输出占位说明
+        let typst = markdown_to_typst(markdown, &HashMap::new());
+        assert!(typst.contains("#emph[图: 示意图]"));
     }
 
     #[test]
     fn strikethrough_converts_to_strike() {
-        assert_eq!(inline_to_typst("~~过期~~"), "#strike[过期]");
         assert_eq!(
-            inline_to_typst("前 ~~删 **粗** 除~~ 后"),
+            inline_to_typst("~~过期~~", &HashMap::new()),
+            "#strike[过期]"
+        );
+        assert_eq!(
+            inline_to_typst("前 ~~删 **粗** 除~~ 后", &HashMap::new()),
             "前 #strike[删 *粗* 除] 后"
         );
         // 未闭合的 ~~ 按普通文本转义，不误吞
-        assert!(inline_to_typst("波浪~~线").contains("波浪"));
+        assert!(inline_to_typst("波浪~~线", &HashMap::new()).contains("波浪"));
     }
 
     #[test]
     fn inline_attachment_image_becomes_boxed_image() {
-        let typst = inline_to_typst("行内 ![小图](attachment://att-inline9) 继续文字");
-        assert!(typst.contains("#box[image(\"assets/att-inline9\", width: 38%)]"));
+        let mut paths = HashMap::new();
+        paths.insert(
+            "att-inline9".to_string(),
+            "attachments/item-9/att-inlin-小图.png".to_string(),
+        );
+        let typst = inline_to_typst("行内 ![小图](attachment://att-inline9) 继续文字", &paths);
+        assert!(
+            typst.contains("#box[image(\"attachments/item-9/att-inlin-小图.png\", width: 38%)]")
+        );
         assert!(typst.contains("继续文字"));
-        // 外链行内图片退化为文字说明
-        let external = inline_to_typst("看 ![照片](https://example.com/a.png) 这里");
+        // 外链/缺失附件的行内图片退化为文字说明
+        let external = inline_to_typst("看 ![照片](https://example.com/a.png) 这里", &paths);
         assert!(external.contains("#emph[图: 照片]"));
         assert!(!external.contains("#image"));
     }
@@ -484,7 +600,7 @@ mod tests {
     #[test]
     fn nested_and_task_lists_keep_indentation() {
         let markdown = "- 甲项\n  - 子项A\n  - 子项B\n- 乙项\n\n- [ ] 待办\n- [x] 已办\n";
-        let typst = markdown_to_typst(markdown);
+        let typst = markdown_to_typst(markdown, &HashMap::new());
         assert!(typst.contains("- 甲项"));
         assert!(typst.contains("  - 子项A"));
         assert!(typst.contains("  - 子项B"));
@@ -507,9 +623,89 @@ mod tests {
         .expect("create item");
         let dir = crate::test_support::unique_temp_dir("pdf");
         let path = dir.join("out.pdf");
+
+        // 首跑：含字体扫描（引擎构建），计时输出便于观察缓存效果
+        let first = std::time::Instant::now();
         export_note_pdf_blocking(&db, &item.id, &path.to_string_lossy()).expect("export pdf");
+        let first_elapsed = first.elapsed();
+
+        // 二跑：复用缓存引擎，只做排版，应显著快于首跑
+        let second = std::time::Instant::now();
+        let path2 = dir.join("out2.pdf");
+        export_note_pdf_blocking(&db, &item.id, &path2.to_string_lossy())
+            .expect("export pdf again");
+        let second_elapsed = second.elapsed();
+
+        println!("first export (engine build + compile): {first_elapsed:?}");
+        println!("second export (cached engine): {second_elapsed:?}");
         let bytes = std::fs::read(&path).expect("read pdf");
         assert!(bytes.len() > 1000);
         assert!(bytes.starts_with(b"%PDF"));
+
+        let long_item = crate::services::item_service::create_item(
+            &db,
+            "另一篇长文".to_string(),
+            "note".to_string(),
+            Some(format!("# 长文\n\n{}\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n```rust\nfn main() {{}}\n```", "中文长段落。".repeat(200))),
+        ).expect("create long item");
+        let long_path = dir.join("long.pdf");
+        export_note_pdf_blocking(&db, &long_item.id, &long_path.to_string_lossy())
+            .expect("export long note");
+        export_note_pdf_blocking(&db, &long_item.id, &long_path.to_string_lossy())
+            .expect("export long note again");
+        assert_ne!(bytes, std::fs::read(long_path).expect("read long pdf"));
+
+        let handles: Vec<_> = (0..2)
+            .map(|index| {
+                let db = db.clone();
+                let id = item.id.clone();
+                let path = dir.join(format!("concurrent-{index}.pdf"));
+                std::thread::spawn(move || {
+                    export_note_pdf_blocking(&db, &id, &path.to_string_lossy())
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle
+                .join()
+                .expect("export thread")
+                .expect("concurrent export");
+        }
+        assert!(export_note_pdf_blocking(&db, &item.id, &dir.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    #[ignore = "需要字体扫描，手动验证真实排版"]
+    fn eval_resolves_attachment_images() {
+        let dir = crate::test_support::unique_temp_dir("pdf-image");
+        std::fs::write(dir.join("test.svg"), b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='red'/></svg>").unwrap();
+        let engine = typst_as_lib::TypstEngine::builder()
+            .main_file(PDF_TEMPLATE)
+            .search_fonts_with(
+                typst_as_lib::typst_kit_options::TypstKitFontOptions::default()
+                    .include_system_fonts(true),
+            )
+            .add_file_resolver(typst_as_lib::file_resolver::FileSystemResolver::new(
+                dir.clone(),
+            ))
+            .comemo_evict_max_age(Some(5))
+            .build();
+        let inputs = typst::foundations::dict! {
+            "title" => "图片测试",
+            "date" => "2026",
+            "body" => "#image(\"test.svg\")",
+        };
+        let first = engine
+            .compile_with_input::<_, typst_layout::PagedDocument>(inputs.clone())
+            .output
+            .expect("image compilation");
+        let first_pdf = typst_pdf::pdf(&first, &Default::default()).unwrap();
+        std::fs::write(dir.join("test.svg"), b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='blue'/></svg>").unwrap();
+        let second = engine
+            .compile_with_input::<_, typst_layout::PagedDocument>(inputs)
+            .output
+            .expect("updated image compilation");
+        let second_pdf = typst_pdf::pdf(&second, &Default::default()).unwrap();
+        assert_ne!(first_pdf, second_pdf, "updated image must be read again");
     }
 }

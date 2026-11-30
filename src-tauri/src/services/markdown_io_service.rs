@@ -117,6 +117,42 @@ fn ensure_qn_type(content: &str, item_type: &str) -> String {
     marker
 }
 
+/// frontmatter 区内是否已有 tags 键（有则尊重原值，不覆盖）。
+fn frontmatter_has_tags(content: &str) -> bool {
+    content
+        .strip_prefix('\u{FEFF}')
+        .unwrap_or(content)
+        .lines()
+        .skip(1)
+        .take_while(|line| line.trim_end_matches(['\r', '\n']) != "---")
+        .any(|line| {
+            let entry = line.trim_start();
+            entry
+                .split(':')
+                .next()
+                .map(|key| key.trim().eq_ignore_ascii_case("tags"))
+                .unwrap_or(false)
+        })
+}
+
+/// 导出时把标签写入 frontmatter `tags:` 列表（Obsidian 约定）。
+/// 无标签不改内容；已有 tags 键不覆盖；无 frontmatter 时新建。
+fn ensure_tags_field(content: &str, tags: &[String]) -> String {
+    if tags.is_empty() || frontmatter_has_tags(content) {
+        return content.to_string();
+    }
+    let mut list = String::from("tags:");
+    for tag in tags {
+        list.push_str(&format!("\n  - {}", tag));
+    }
+    if content.starts_with("---\n") || content.starts_with("---\r\n") {
+        let after_marker = &content[3..];
+        format!("---\n{}{}", list, after_marker)
+    } else {
+        format!("---\n{}\n---\n\n{}", list, content)
+    }
+}
+
 /// frontmatter 中 `rag: false`（或 no/off/0/private，大小写不敏感）时返回 true，
 /// 表示该笔记不参与全库问答检索（不索引、不出现在 AI 上下文）。与前端 frontmatter.ts 的 normalizeRagEnabled 对齐。
 pub(crate) fn note_rag_disabled(content: &str) -> bool {
@@ -261,6 +297,26 @@ pub fn export_markdown_zip(
     } else {
         HashMap::new()
     };
+    // item_id → 标签名列表（导出时写入 frontmatter tags:，Obsidian 约定）
+    let mut item_tags: HashMap<String, Vec<String>> = HashMap::new();
+    if options.include_frontmatter {
+        let mut stmt = conn
+            .prepare(
+                "SELECT it.item_id, t.name FROM item_tags it
+                 JOIN tags t ON t.id = it.tag_id
+                 ORDER BY t.name",
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        for row in rows {
+            let (item_id, name) = row.map_err(|e| AppError::Database(e.to_string()))?;
+            item_tags.entry(item_id).or_default().push(name);
+        }
+    }
     drop(conn);
 
     let data_dir = paths::quantanote_dir();
@@ -308,7 +364,8 @@ pub fn export_markdown_zip(
         }
 
         let prepared = if options.include_frontmatter {
-            ensure_qn_type(&content, &item_type)
+            let tags = item_tags.get(&id).cloned().unwrap_or_default();
+            ensure_tags_field(&ensure_qn_type(&content, &item_type), &tags)
         } else {
             strip_markdown_frontmatter(&content).to_string()
         };
@@ -680,6 +737,88 @@ mod tests {
         std::io::Read::read_to_end(&mut entry, &mut bytes).unwrap();
         let content = String::from_utf8(bytes).unwrap();
         assert!(content.starts_with("正文"));
+    }
+
+    #[test]
+    fn ensure_tags_field_writes_and_respects_existing() {
+        // 无标签：不改内容
+        assert_eq!(ensure_tags_field("正文", &[]), "正文");
+        // 无 frontmatter：新建
+        assert_eq!(
+            ensure_tags_field("正文", &["工作".to_string(), "灵感".to_string()]),
+            "---\ntags:\n  - 工作\n  - 灵感\n---\n\n正文"
+        );
+        // 已有 frontmatter 无 tags：插入
+        let content = "---\nstatus: done\n---\n正文";
+        assert_eq!(
+            ensure_tags_field(content, &["工作".to_string()]),
+            "---\ntags:\n  - 工作\nstatus: done\n---\n正文"
+        );
+        // 已有 tags 键：尊重原值不覆盖
+        let with_tags = "---\ntags:\n  - 原\n---\n正文";
+        assert_eq!(ensure_tags_field(with_tags, &["新".to_string()]), with_tags);
+    }
+
+    #[test]
+    fn export_zip_writes_tags_into_frontmatter() {
+        let (db, _guard) = service_db();
+        let tagged = crate::services::item_service::create_item(
+            &db,
+            "带标签笔记".to_string(),
+            "note".to_string(),
+            Some("正文".to_string()),
+        )
+        .expect("create item");
+        // set_item_tags 要求标签已存在，先创建
+        crate::repositories::tag_repository::create_tag(&db, "工作", "cyan").expect("create tag");
+        crate::repositories::tag_repository::create_tag(&db, "灵感", "amber").expect("create tag");
+        crate::repositories::tag_repository::set_item_tags(
+            &db,
+            &tagged.id,
+            vec!["工作".to_string(), "灵感".to_string()],
+        )
+        .expect("set tags");
+        // 已有自定义 tags 的笔记不被覆盖
+        let custom = crate::services::item_service::create_item(
+            &db,
+            "自定义tags笔记".to_string(),
+            "note".to_string(),
+            Some("---\ntags:\n  - 原\n---\n正文".to_string()),
+        )
+        .expect("create custom");
+        crate::repositories::tag_repository::set_item_tags(
+            &db,
+            &custom.id,
+            vec!["工作".to_string()],
+        )
+        .expect("set tags");
+
+        let out_dir = unique_temp_dir("markdown-io-tags");
+        let zip_path = out_dir.join("tags.zip");
+        export_markdown_zip(
+            &db,
+            &zip_path.to_string_lossy(),
+            &MarkdownExportOptions {
+                include_frontmatter: true,
+                include_attachments: false,
+            },
+            None,
+        )
+        .expect("export");
+
+        let file = std::fs::File::open(&zip_path).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let mut read_entry = |name: &str| -> String {
+            let mut entry = archive.by_name(name).unwrap();
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut bytes).unwrap();
+            String::from_utf8(bytes).unwrap()
+        };
+        let tagged_content = read_entry("带标签笔记.md");
+        assert!(tagged_content.contains("tags:\n  - 工作\n  - 灵感"));
+        let custom_content = read_entry("自定义tags笔记.md");
+        assert!(custom_content.contains("  - 原"));
+        assert!(!custom_content.contains("  - 工作"));
     }
 
     #[test]

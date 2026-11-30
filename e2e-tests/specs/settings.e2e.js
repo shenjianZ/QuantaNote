@@ -41,7 +41,8 @@ describe("Settings deep coverage", () => {
     });
 
     it("changes font family", async () => {
-        await SettingsPage.selectSection("字体");
+        // 字体设置已并入编辑器分区
+        await SettingsPage.selectSection("编辑器");
         await SettingsPage.selectFont("系统默认");
 
         const fontVar = await browser.execute(() =>
@@ -83,7 +84,8 @@ describe("Settings deep coverage", () => {
     });
 
     it("toggles document outline visibility setting", async () => {
-        await SettingsPage.selectSection("外观");
+        // 大纲开关已移至编辑器分区
+        await SettingsPage.selectSection("编辑器");
         await SettingsPage.setDocumentOutlineVisible(false);
         await waitForAppSetting("showDocumentOutline", (value) => value === false);
         await SettingsPage.setDocumentOutlineVisible(true);

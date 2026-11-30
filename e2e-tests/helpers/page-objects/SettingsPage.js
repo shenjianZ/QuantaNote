@@ -46,7 +46,8 @@ class SettingsPage {
   }
 
   async selectFont(fontName) {
-    const select = await $("//div[contains(@class, 'min-h-12')][.//span[contains(., '界面字体')]]//button");
+    // 行式设计系统后 label 是 font-medium 的 div 而非 span
+    const select = await $("//div[contains(@class, 'min-h-12')][.//div[contains(@class, 'font-medium')][contains(., '界面字体')]]//button");
     await select.click();
     const option = await $(`//button[normalize-space(.)='${fontName}']`);
     await option.click();
@@ -54,7 +55,7 @@ class SettingsPage {
   }
 
   async selectMonoFont(fontName) {
-    const select = await $("//div[contains(@class, 'min-h-12')][.//span[contains(., '等宽字体')]]//button");
+    const select = await $("//div[contains(@class, 'min-h-12')][.//div[contains(@class, 'font-medium')][contains(., '等宽字体')]]//button");
     await select.click();
     const option = await $(`//button[normalize-space(.)='${fontName}']`);
     await option.click();
@@ -62,13 +63,13 @@ class SettingsPage {
   }
 
   async getFontSize() {
-    const select = await $("//div[contains(@class, 'min-h-12')][.//span[contains(., '界面字号')]]//button");
+    const select = await $("//div[contains(@class, 'min-h-12')][.//div[contains(@class, 'font-medium')][contains(., '界面字号')]]//button");
     const text = await select.getText();
     return text.replace(/\D/g, "");
   }
 
   async setFontSize(size) {
-    const select = await $("//div[contains(@class, 'min-h-12')][.//span[contains(., '界面字号')]]//button");
+    const select = await $("//div[contains(@class, 'min-h-12')][.//div[contains(@class, 'font-medium')][contains(., '界面字号')]]//button");
     await select.click();
     const option = await $(`//button[normalize-space(.)='${size} px']`);
     await option.click();
@@ -109,7 +110,8 @@ class SettingsPage {
   }
 
   async toggleSetting(label) {
-    const toggle = await $(`//div[contains(@class, 'min-h-12')][.//span[contains(., '${label}')]]//button[contains(@class, 'rounded-full')]`);
+    // 行式设计系统后 label 是 font-medium 的 div 而非 span
+    const toggle = await $(`//div[contains(@class, 'min-h-12')][.//div[contains(@class, 'font-medium')][contains(., '${label}')]]//button[contains(@class, 'rounded-full')]`);
     await toggle.click();
     await observePause();
   }
@@ -120,7 +122,8 @@ class SettingsPage {
   }
 
   async getDbSize() {
-    const el = await $("//div[.//span[contains(., '数据库大小')]]/span[2]");
+    // 数据库大小行的值渲染在行控件区的单个 span 内
+    const el = await $("//div[contains(@class, 'min-h-12')][.//div[contains(@class, 'font-medium')][contains(., '数据库大小')]]//span");
     return el.getText();
   }
 

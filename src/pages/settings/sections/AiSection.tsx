@@ -6,7 +6,6 @@ import { DEFAULT_AI_CONFIG, useAiStore } from "../../../stores/aiStore";
 import type { AiConfig } from "../../../services/tauriCommands";
 import { ModelManagerModal } from "../dialogs/ModelManagerModal";
 import { ApiKeyModal } from "../dialogs/ApiKeyModal";
-import { EmbeddingSettingsGroup } from "./EmbeddingSettingsGroup";
 import { SettingsBadge, SettingsGroup, SettingsHeader, SettingsRow, SettingsToggle, SecondaryButton, inputClass } from "../ui";
 
 export function AiSection() {
@@ -16,8 +15,6 @@ export function AiSection() {
     const aiConfig = useAiStore((s) => s.config);
     const fetchAiConfig = useAiStore((s) => s.fetchConfig);
     const updateAiConfig = useAiStore((s) => s.updateConfig);
-    const saveAiApiKey = useAiStore((s) => s.saveApiKey);
-    const clearAiApiKey = useAiStore((s) => s.clearApiKey);
 
     const [aiDraft, setAiDraft] = useState<AiConfig>(DEFAULT_AI_CONFIG);
     const [modelManagerOpen, setModelManagerOpen] = useState(false);
@@ -70,7 +67,6 @@ export function AiSection() {
                                     type="url"
                                     value={aiDraft.endpoint}
                                     onChange={(event) => updateAiDraft("endpoint", event.target.value)}
-                                    placeholder="https://api.openai.com/v1/chat/completions"
                                     onBlur={() => saveAiConfig()}
                                 />
                             </div>
@@ -120,7 +116,6 @@ export function AiSection() {
                 )}
             </SettingsGroup>
 
-            <EmbeddingSettingsGroup />
 
             <ModelManagerModal
                 open={modelManagerOpen}
@@ -136,9 +131,7 @@ export function AiSection() {
             <ApiKeyModal
                 open={apiKeyOpen}
                 onClose={() => setApiKeyOpen(false)}
-                configured={aiDraft.api_key_configured}
-                onSave={saveAiApiKey}
-                onClear={clearAiApiKey}
+                onChanged={fetchAiConfig}
             />
 
             {/* 聊天默认模型选择（复用模型管理对话框） */}

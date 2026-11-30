@@ -1,6 +1,7 @@
 //! 向量索引（全库问答 RAG）命令：状态查询、模型下载、索引重建、单篇索引。
 
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::db::DbState;
@@ -8,6 +9,22 @@ use crate::error::AppError;
 use crate::services::embedding_service;
 
 const PROGRESS_EVENT: &str = "quantanote-embedding-progress";
+static MODEL_TRANSFER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+struct ModelTransferGuard;
+impl ModelTransferGuard {
+    fn acquire() -> Result<Self, AppError> {
+        MODEL_TRANSFER_ACTIVE
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .map_err(|_| AppError::Validation("模型下载或导入正在进行中".to_string()))?;
+        Ok(Self)
+    }
+}
+impl Drop for ModelTransferGuard {
+    fn drop(&mut self) {
+        MODEL_TRANSFER_ACTIVE.store(false, Ordering::SeqCst);
+    }
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,8 +38,18 @@ struct EmbeddingProgress {
 }
 
 #[tauri::command]
-pub fn get_embedding_status(db: State<'_, DbState>) -> embedding_service::EmbeddingStatus {
-    embedding_service::embedding_status(&db)
+pub async fn get_embedding_status(
+    db: State<'_, DbState>,
+) -> Result<embedding_service::EmbeddingStatus, AppError> {
+    let db_handle = db.inner().clone();
+    tokio::task::spawn_blocking(move || embedding_service::embedding_status(&db_handle))
+        .await
+        .map_err(|e| AppError::SyncError(e.to_string()))
+}
+
+#[tauri::command]
+pub fn cancel_embedding_download() -> bool {
+    embedding_service::cancel_model_download()
 }
 
 #[tauri::command]
@@ -30,6 +57,7 @@ pub async fn download_embedding_model(
     app: AppHandle,
     mirror: Option<String>,
 ) -> Result<(), AppError> {
+    let _transfer = ModelTransferGuard::acquire()?;
     let _ = app.emit(
         PROGRESS_EVENT,
         EmbeddingProgress {
@@ -82,13 +110,17 @@ pub async fn rebuild_embeddings(
 ) -> Result<embedding_service::IndexRunOutcome, AppError> {
     let db_handle = db.inner().clone();
     let emitter = app.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        embedding_service::rebuild_all_blocking(&db_handle, |current, total| {
+    let result = tokio::task::spawn_blocking(move || {
+        embedding_service::rebuild_all_blocking(&db_handle, |current, total, chunk, chunks| {
             let _ = emitter.emit(
                 PROGRESS_EVENT,
                 EmbeddingProgress {
                     phase: "indexing".to_string(),
-                    filename: String::new(),
+                    filename: if chunks > 0 {
+                        format!("{chunk}/{chunks}")
+                    } else {
+                        String::new()
+                    },
                     current,
                     total,
                     cancelled: false,
@@ -97,19 +129,23 @@ pub async fn rebuild_embeddings(
         })
     })
     .await
-    .map_err(|e| AppError::SyncError(e.to_string()))??;
+    .map_err(|e| AppError::SyncError(e.to_string()))
+    .and_then(|result| result);
 
-    let _ = app.emit(
-        PROGRESS_EVENT,
-        EmbeddingProgress {
-            phase: "done".to_string(),
-            filename: String::new(),
-            current: outcome.indexed,
-            total: outcome.indexed,
-            cancelled: outcome.cancelled,
-        },
-    );
-    Ok(outcome)
+    if !embedding_service::indexing_active() {
+        let outcome = result.as_ref().ok();
+        let _ = app.emit(
+            PROGRESS_EVENT,
+            EmbeddingProgress {
+                phase: "done".to_string(),
+                filename: String::new(),
+                current: outcome.map_or(0, |o| o.indexed),
+                total: outcome.map_or(0, |o| o.indexed),
+                cancelled: outcome.is_some_and(|o| o.cancelled),
+            },
+        );
+    }
+    result
 }
 
 /// 差量补建：为开启 RAG 前或模型缺失期间创建/编辑的笔记补齐向量。
@@ -121,38 +157,42 @@ pub async fn ensure_embedding_index(
 ) -> Result<embedding_service::IndexRunOutcome, AppError> {
     let db_handle = db.inner().clone();
     let emitter = app.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        embedding_service::reindex_missing_blocking(&db_handle, |current, total| {
-            if current % 10 == 0 || current == total {
-                let _ = emitter.emit(
-                    PROGRESS_EVENT,
-                    EmbeddingProgress {
-                        phase: "indexing".to_string(),
-                        filename: String::new(),
-                        current,
-                        total,
-                        cancelled: false,
+    let result = tokio::task::spawn_blocking(move || {
+        embedding_service::reindex_missing_blocking(&db_handle, |current, total, chunk, chunks| {
+            let _ = emitter.emit(
+                PROGRESS_EVENT,
+                EmbeddingProgress {
+                    phase: "indexing".to_string(),
+                    filename: if chunks > 0 {
+                        format!("{chunk}/{chunks}")
+                    } else {
+                        String::new()
                     },
-                );
-            }
+                    current,
+                    total,
+                    cancelled: false,
+                },
+            );
         })
     })
     .await
-    .map_err(|e| AppError::SyncError(e.to_string()))??;
+    .map_err(|e| AppError::SyncError(e.to_string()))
+    .and_then(|result| result);
 
-    if outcome.indexed > 0 {
+    if !embedding_service::indexing_active() {
+        let outcome = result.as_ref().ok();
         let _ = app.emit(
             PROGRESS_EVENT,
             EmbeddingProgress {
                 phase: "done".to_string(),
                 filename: String::new(),
-                current: outcome.indexed,
-                total: outcome.indexed,
-                cancelled: outcome.cancelled,
+                current: outcome.map_or(0, |o| o.indexed),
+                total: outcome.map_or(0, |o| o.indexed),
+                cancelled: outcome.is_some_and(|o| o.cancelled),
             },
         );
     }
-    Ok(outcome)
+    result
 }
 
 /// 取消正在进行的批量索引（全量重建或差量补建）。
@@ -164,6 +204,7 @@ pub fn cancel_embedding_rebuild() {
 /// 从本地目录导入 embedding 模型文件（离线环境使用）。
 #[tauri::command]
 pub async fn import_embedding_model_from_dir(source_dir: String) -> Result<(), AppError> {
+    let _transfer = ModelTransferGuard::acquire()?;
     // 复制 + 加载都可能耗时，放 blocking 线程
     tokio::task::spawn_blocking(move || {
         embedding_service::import_model_from_dir(&source_dir)?;
@@ -183,7 +224,9 @@ pub async fn reindex_item_embedding(
     item_id: String,
 ) -> Result<(), AppError> {
     if !embedding_service::model_files_present() {
-        return Ok(());
+        return Err(AppError::Validation(
+            "向量模型文件不完整，请重新下载或导入模型".to_string(),
+        ));
     }
     let db_handle = db.inner().clone();
     tokio::task::spawn_blocking(move || -> Result<(), AppError> {
@@ -208,4 +251,15 @@ pub async fn reindex_item_embedding(
     .await
     .map_err(|e| AppError::SyncError(e.to_string()))??;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_embedding_index_detail(
+    db: State<'_, DbState>,
+) -> Result<embedding_service::EmbeddingIndexDetail, AppError> {
+    // 全表聚合 + frontmatter 解析，大库下可能耗时；放 blocking 线程避免冻结 UI
+    let db_handle = db.inner().clone();
+    tokio::task::spawn_blocking(move || embedding_service::embedding_index_detail(&db_handle))
+        .await
+        .map_err(|e| AppError::SyncError(e.to_string()))?
 }

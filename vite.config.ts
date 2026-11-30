@@ -109,7 +109,9 @@ export default defineConfig(async () => ({
   server: {
     port: 1420,
     strictPort: true,
-    host: host ? "0.0.0.0" : false,
+    // 显式绑定 IPv4：Windows + Node 17+ 下 localhost 可能解析为 ::1，
+    // 而 tauri CLI 的就绪轮询走 127.0.0.1，绑定不一致会导致 tauri dev 永远 Waiting
+    host: host ? "0.0.0.0" : "127.0.0.1",
     hmr: host
       ? {
           protocol: "ws",

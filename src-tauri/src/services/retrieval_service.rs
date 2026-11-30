@@ -22,6 +22,9 @@ pub struct RetrievedNote {
     pub source: String,
     #[serde(rename = "refIndex")]
     pub ref_index: usize,
+    /// 向量余弦相似度（0~1）；纯关键词命中为 null
+    #[serde(rename = "similarity")]
+    pub similarity: Option<f32>,
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {
@@ -285,22 +288,39 @@ pub fn retrieve(
         entry.1 = title.clone();
     }
 
-    let mut ranked: Vec<(String, f32, String, String, String)> = fused
+    let mut ranked: Vec<(String, f32, String, String, String, Option<f32>)> = fused
         .into_iter()
         .map(|(note_id, (score, title, snippet))| {
-            let source = if vector.iter().any(|(id, _, _, _)| id == &note_id) {
+            // 向量路命中的余弦相似度（多路命中取最高值）
+            let similarity = vector
+                .iter()
+                .filter(|(id, _, _, _)| id == &note_id)
+                .map(|(_, cos, _, _)| *cos)
+                .fold(None::<f32>, |best, value| {
+                    Some(best.map_or(value, |best| best.max(value)))
+                });
+            let source = if similarity.is_some() {
                 "vector"
             } else {
                 "keyword"
             };
-            (note_id, score, title, snippet, source.to_string())
+            (
+                note_id,
+                score,
+                title,
+                snippet,
+                source.to_string(),
+                similarity,
+            )
         })
         .collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
 
     let keyword_ids: Vec<&String> = keyword.iter().map(|(id, _, _)| id).collect();
     let mut results = Vec::new();
-    for (index, (note_id, _score, title, snippet, source)) in ranked.into_iter().enumerate() {
+    for (index, (note_id, _score, title, snippet, source, similarity)) in
+        ranked.into_iter().enumerate()
+    {
         if Some(note_id.as_str()) == exclude_item_id {
             continue;
         }
@@ -322,6 +342,7 @@ pub fn retrieve(
             snippet: finalize_snippet(&snippet),
             source,
             ref_index: index + 1,
+            similarity,
         });
     }
     Ok(results)
@@ -410,18 +431,21 @@ mod tests {
         assert!(results.iter().all(|note| note.title != "私密笔记"));
         assert!(results.iter().any(|note| note.title == "公开笔记"));
 
-        // 索引层：rag:false 的笔记不产生向量（无模型环境下验证跳过逻辑不报错）
+        // 索引层：rag:false 的笔记不产生向量（无模型环境下验证跳过逻辑不报错）。
+        // 注意：id 查询的 MutexGuard 必须在块内显式释放——内联参数会让 guard 活到
+        // 语句结束，与 index_item_blocking 内部的 conn.lock() 形成同线程自死锁。
+        let private_id: String = {
+            let conn = db.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT id FROM items WHERE title = '私密笔记'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+        };
         let chunks = crate::services::embedding_service::index_item_blocking(
             &db,
-            &db.conn
-                .lock()
-                .unwrap()
-                .query_row(
-                    "SELECT id FROM items WHERE title = '私密笔记'",
-                    [],
-                    |row| row.get::<_, String>(0),
-                )
-                .unwrap(),
+            &private_id,
             "私密笔记",
             "---\nrag: false\n---\nRust 银行账号 密码",
         )
