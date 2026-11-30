@@ -24,13 +24,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # pnpm 必须先于 setup-node 安装：setup-node v5 默认 package-manager-cache=true
+      # 会在步骤执行时立即定位 pnpm 可执行文件
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
           node-version: 22
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
 
       - name: Install dependencies
         working-directory: docs
