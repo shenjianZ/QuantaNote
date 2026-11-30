@@ -1,6 +1,6 @@
 [package]
 name = "quanta-note"
-version = "0.5.0"
+version = "0.6.0"
 description = "Local-first desktop information hub"
 authors = ["QuantaNote"]
 edition = "2021"
@@ -16,6 +16,18 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "=2.6.0", features = [] }
+
+# 开发构建也要优化 CPU 向量推理，否则长笔记可能每块耗时数秒。
+[profile.dev.package.candle-core]
+opt-level = 2
+[profile.dev.package.candle-nn]
+opt-level = 2
+[profile.dev.package.gemm]
+opt-level = 2
+[profile.dev.package.gemm-common]
+opt-level = 2
+[profile.dev.package.gemm-f32]
+opt-level = 2
 
 [dependencies]
 tauri = { version = "=2.11.0", features = ["protocol-asset"] }
@@ -48,6 +60,8 @@ candle-transformers = "0.11"
 tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
 typst-as-lib = { version = "0.17.0", default-features = false, features = ["typst-kit-fonts"] }
 typst-pdf = "0.15.1"
+typst = { version = "0.15.1", default-features = false }
+typst-layout = { version = "0.15.1", default-features = false }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 tauri = { version = "=2.11.0", features = ["tray-icon"] }
