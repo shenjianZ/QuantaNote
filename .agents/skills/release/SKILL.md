@@ -137,4 +137,4 @@ gh run watch <run-id> --exit-status --interval 20   # 后台运行，长任务
 | preflight 报某文件版本不匹配 | bump-version.mjs 漏网的第 13/14 处（两个 Cargo.lock），用 verify-release.mjs 定位 |
 | 反复 force-push 同名 tag | 会留下资产混杂的 draft release——先删草稿再重推 |
 | E2E 失败但手动操作正常 | 先怀疑等待器/定位器（testing-conventions 记忆第 6/7 条），用诊断规格逐秒 dump DOM 区分 |
-| CI 日志出现 "Node.js 20 is deprecated ... pnpm/action-setup@v4" | 上游尚未发 node24 版（issue #182，宽限至 2026-03），警告可忽略勿动；其余 actions 已于 2026-11-30 升至 v5 |
+| CI 日志出现 "Node.js 20 is deprecated ... pnpm/action-setup@v4" | 上游尚未发 node24 版（issue #182，宽限至 2026-03），警告可忽略勿动。其余 actions 的最小 node24 大版本（2026-11-30 实测 action.yml）：checkout/setup-node/cache = v5，**upload-artifact = v6**（v5 仍是 node20），**download-artifact = v7**（v5/v6 仍是 node20）；升完务必先装 pnpm 再跑 setup-node（v5 起默认 package-manager-cache=true 会急切定位 pnpm） |

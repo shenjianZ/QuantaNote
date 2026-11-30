@@ -133,7 +133,7 @@ jobs:
           }
 
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: QuantaNote-${{ github.ref_name }}-android
           path: release-assets/*
