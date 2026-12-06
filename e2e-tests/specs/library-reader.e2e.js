@@ -114,20 +114,21 @@ describe("Library reader and item actions", () => {
   });
 
   it("keeps the reader header visible when selecting a distant outline heading", async () => {
-    await LibraryPage.closeReader();
+    if (await LibraryPage.readerIsOpen()) await LibraryPage.closeReader();
     await LibraryPage.clickItem("目录跳转长笔记");
     const outlineTab = await $("[data-testid='editor-sidebar-tab-outline']");
     await outlineTab.click();
     const target = await $("[data-testid='document-outline-item-19']");
     await target.waitForExist({ timeout: 5000 });
-    const before = await browser.execute(() => {
-      const drawer = document.querySelector("[data-testid='reader-drawer']");
-      return { headerTop: drawer.querySelector("header").getBoundingClientRect().top, drawerScrollTop: drawer.scrollTop };
-    });
     await browser.execute(() => {
       const item = document.querySelector("[data-testid='document-outline-item-19']");
       const nav = item.closest("nav");
-      nav.scrollTop = nav.scrollHeight;
+      nav.scrollTop += item.getBoundingClientRect().top - nav.getBoundingClientRect().top - nav.clientHeight / 2;
+    });
+    await pause(600);
+    const before = await browser.execute(() => {
+      const drawer = document.querySelector("[data-testid='reader-drawer']");
+      return { headerTop: drawer.querySelector("header").getBoundingClientRect().top, drawerScrollTop: drawer.scrollTop };
     });
     await target.click();
     await browser.waitUntil(() => browser.execute(() => {
@@ -143,6 +144,7 @@ describe("Library reader and item actions", () => {
       const drawer = document.querySelector("[data-testid='reader-drawer']");
       return { headerTop: drawer.querySelector("header").getBoundingClientRect().top, drawerScrollTop: drawer.scrollTop };
     });
+    console.log("Reader geometry before and after outline jump:", JSON.stringify({ before, after }));
     expect(Math.abs(after.headerTop - before.headerTop)).toBeLessThan(2);
     expect(after.drawerScrollTop).toBe(before.drawerScrollTop);
     await expect($(LibraryPage.readerEditBtn)).toBeDisplayed();

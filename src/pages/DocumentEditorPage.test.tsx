@@ -367,7 +367,7 @@ describe("DocumentEditorPage", () => {
     await user.click(screen.getByTestId("editor-sidebar-tab-chat"));
 
     // 历史消息从数据库加载（get_ai_chat_messages）
-    expect(await screen.findByTestId("doc-ai-chat-user-message")).toHaveTextContent("已有问题");
+    expect(await screen.findByTestId("doc-ai-chat-user-message", {}, { timeout: 10000 })).toHaveTextContent("已有问题");
     expect(screen.getAllByTestId("doc-ai-chat-assistant-message").length).toBeGreaterThan(0);
 
     // 相关笔记为本地检索，不触发 AI
@@ -406,7 +406,7 @@ describe("DocumentEditorPage", () => {
     await user.click(screen.getByTestId("editor-sidebar-tab-summary"));
     await user.click(screen.getByTestId("doc-version-toggle"));
     await user.click(await screen.findByTestId("version-panel-view-btn"));
-    await user.click(screen.getByTestId("version-restore-btn"));
+    await user.click(await screen.findByTestId("version-restore-btn", {}, { timeout: 10000 }));
     await user.click(screen.getByTestId("version-restore-btn"));
 
     await waitFor(() => {

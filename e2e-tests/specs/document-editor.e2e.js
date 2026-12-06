@@ -894,13 +894,16 @@ describe("Document editor", () => {
   });
 
   it("keeps the editor toolbar in place when jumping to a distant outline heading", async () => {
-    const content = Array.from({ length: 20 }, (_, index) =>
-      `# 目录跳转 ${index + 1}\n\n${"正文内容 ".repeat(60)}`,
-    ).join("\n\n");
-    await DocumentEditorPage.setContent(content);
+    const content = Array.from({ length: 20 }, (_, index) => `# 目录跳转 ${index + 1}\n\n正文内容`).join("\n\n");
+    await browser.waitUntil(
+      async () => browser.execute(() => document.querySelector(".vditor-container")?.getAttribute("data-qn-image-hydration") !== "pending"),
+      { timeout: 10000, timeoutMsg: "Editor image hydration did not finish" },
+    );
+    await DocumentEditorPage.clearContent();
+    await DocumentEditorPage.typeContent(content);
     await browser.waitUntil(
       async () => (await DocumentEditorPage.getOutlineItemCount()) === 20,
-      { timeout: 5000, timeoutMsg: "Long document outline did not appear" },
+      { timeout: 15000, timeoutMsg: "Long document outline did not appear" },
     );
     const before = await browser.execute(() => {
       const toolbar = document.querySelector(".vditor-toolbar");

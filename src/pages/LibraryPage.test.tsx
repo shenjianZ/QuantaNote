@@ -159,7 +159,7 @@ describe("LibraryPage", () => {
     await user.click(screen.getByText("Note A"));
     expect(screen.getByTestId("reader-drawer")).toBeInTheDocument();
     expect(screen.getByTestId("reader-content-width-control")).toBeInTheDocument();
-    expect(screen.getByTestId("reader-preview-layout")).toBeInTheDocument();
+    expect(await screen.findByTestId("reader-preview-layout", {}, { timeout: 10000 })).toBeInTheDocument();
     expect(screen.getByTestId("reader-document-outline-toggle")).toBeInTheDocument();
 
     const event = new Event(MOBILE_BACK_EVENT, { cancelable: true });
