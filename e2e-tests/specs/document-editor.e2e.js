@@ -893,6 +893,36 @@ describe("Document editor", () => {
     await DocumentEditorPage.waitForSaved(3000);
   });
 
+  it("keeps the editor toolbar in place when jumping to a distant outline heading", async () => {
+    const content = Array.from({ length: 20 }, (_, index) =>
+      `# 目录跳转 ${index + 1}\n\n${"正文内容 ".repeat(60)}`,
+    ).join("\n\n");
+    await DocumentEditorPage.setContent(content);
+    await browser.waitUntil(
+      async () => (await DocumentEditorPage.getOutlineItemCount()) === 20,
+      { timeout: 5000, timeoutMsg: "Long document outline did not appear" },
+    );
+    const before = await browser.execute(() => {
+      const toolbar = document.querySelector(".vditor-toolbar");
+      const editor = document.querySelector(".vditor-ir .vditor-reset");
+      editor.scrollTop = 0;
+      return toolbar.getBoundingClientRect().top;
+    });
+    await DocumentEditorPage.clickOutlineItem(19);
+    await browser.waitUntil(async () => browser.execute(() => {
+      const editor = document.querySelector(".vditor-ir .vditor-reset");
+      const heading = Array.from(editor.querySelectorAll("h1")).at(-1);
+      const rect = heading.getBoundingClientRect();
+      const bounds = editor.getBoundingClientRect();
+      return editor.scrollTop > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+    }), { timeout: 5000, timeoutMsg: "The selected heading did not enter the editor viewport" });
+    const after = await browser.execute(() => document.querySelector(".vditor-toolbar").getBoundingClientRect().top);
+    expect(Math.abs(after - before)).toBeLessThan(2);
+    expect(await $(DocumentEditorPage.backBtn).isDisplayed()).toBe(true);
+    await DocumentEditorPage.setContent("初始内容");
+    await DocumentEditorPage.waitForSaved(3000);
+  });
+
   it("supports native copy and paste shortcuts in editor", async () => {
     await DocumentEditorPage.clearContent();
     await pause(150);

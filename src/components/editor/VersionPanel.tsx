@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Eye, GitCompare, Pencil, Search, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "../common/Modal";
-import { VersionPreviewModal } from "../common/VersionPreviewModal";
 import { VersionDiffModal } from "../version/VersionDiffModal";
 import type { VersionDto } from "../../types";
+
+const VersionPreviewModal = lazy(() => import("../common/VersionPreviewModal").then((module) => ({ default: module.VersionPreviewModal })));
 
 export type { VersionDto };
 
@@ -156,7 +157,7 @@ export function VersionPanel({ open, versions, onClose, onRestore, onUpdateMeta,
               filtered.map((version) => {
                 const isDeleteConfirm = deleteConfirm === version.id;
                 return (
-                  <div key={version.id} className="group rounded-xl px-3 py-2 hover:bg-[var(--hover)]" data-testid="version-panel-entry">
+                  <div key={version.id} className="group hover-reveal-parent rounded-xl px-3 py-2 hover:bg-[var(--hover)]" data-testid="version-panel-entry">
                     {compareMode && (
                       <label className="mb-1 flex items-center gap-2">
                         <input
@@ -216,7 +217,7 @@ export function VersionPanel({ open, versions, onClose, onRestore, onUpdateMeta,
                             <p className="mt-0.5 truncate text-xs text-[var(--muted)]">{version.description}</p>
                           )}
                         </div>
-                        <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                        <div className="hover-reveal flex shrink-0 items-center gap-1">
                           <button
                             className="grid h-6 w-6 place-items-center rounded-full text-[var(--muted)] hover:bg-[var(--field)] hover:text-[var(--text)]"
                             type="button"
@@ -266,17 +267,31 @@ export function VersionPanel({ open, versions, onClose, onRestore, onUpdateMeta,
         </div>
       </Modal>
 
-      <VersionPreviewModal
-        open={previewVersion !== null}
-        version={previewVersion}
-        onClose={() => setPreviewVersion(null)}
-        onRestore={(v) => {
-          onRestore(v);
-          setPreviewVersion(null);
-          onClose();
-        }}
-        theme={theme}
-      />
+      {previewVersion && (
+        <Suspense fallback={(
+          <Modal
+            open
+            title={t("editor:versionPreview.title", { name: previewVersion.name })}
+            onClose={() => setPreviewVersion(null)}
+          >
+            <div className="grid min-h-40 place-items-center text-sm text-[var(--muted)]" role="status" data-testid="version-preview-loading">
+              {t("common:buttons.loading")}
+            </div>
+          </Modal>
+        )}>
+          <VersionPreviewModal
+            open
+            version={previewVersion}
+            onClose={() => setPreviewVersion(null)}
+            onRestore={(v) => {
+              onRestore(v);
+              setPreviewVersion(null);
+              onClose();
+            }}
+            theme={theme}
+          />
+        </Suspense>
+      )}
 
       <VersionDiffModal
         open={diffVersions !== null}

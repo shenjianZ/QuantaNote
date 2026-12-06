@@ -571,7 +571,7 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
                 </div>
               </div>
             ) : (
-              <div key={message.id} className="group/message" data-testid="doc-ai-chat-assistant-message">
+              <div key={message.id} className="group/message hover-reveal-parent" data-testid="doc-ai-chat-assistant-message">
                 <div className="rounded-2xl rounded-bl-md px-0.5 py-1 text-sm">
                   <MarkdownRenderer content={message.content} theme={markdownTheme} compact />
                 </div>
@@ -591,7 +591,7 @@ export function AiChatPanel({ itemId, title, content, onOpenNote }: AiChatPanelP
                     ))}
                   </div>
                 )}
-                <div className="mt-1 flex justify-start gap-1 opacity-0 transition-opacity group-hover/message:opacity-100">
+                <div className="hover-reveal mt-1 flex justify-start gap-1">
                   <button
                     className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
                     type="button"

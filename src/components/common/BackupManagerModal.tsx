@@ -20,10 +20,12 @@ interface BackupManagerModalProps {
 export function BackupManagerModal({ open, onClose }: BackupManagerModalProps) {
     const { t } = useTranslation(["modals", "common"]);
     const backupFiles = useSettingsStore((s) => s.backupFiles);
+    const backupFilesError = useSettingsStore((s) => s.backupFilesError);
     const fetchBackups = useSettingsStore((s) => s.fetchBackups);
     const deleteBackup = useSettingsStore((s) => s.deleteBackup);
     const verifyBackup = useSettingsStore((s) => s.verifyBackup);
     const [checkingFilename, setCheckingFilename] = useState<string | null>(null);
+    const [deleteConfirmingFilename, setDeleteConfirmingFilename] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
@@ -45,11 +47,33 @@ export function BackupManagerModal({ open, onClose }: BackupManagerModalProps) {
         }
     }
 
+    async function handleRetry() {
+        setLoading(true);
+        try {
+            await fetchBackups();
+        } finally {
+            setLoading(false);
+        }
+    }
+
     return (
         <Modal open={open} onClose={onClose} title={t("modals:backupManager.title")} maxWidth="max-w-lg">
             <div data-testid="backup-manager-modal" className="space-y-3">
                 {loading ? (
                     <p data-testid="backup-loading" className="py-8 text-center text-sm text-[var(--muted)]">{t("common:buttons.loading")}</p>
+                ) : backupFilesError ? (
+                    <div className="space-y-3 py-8 text-center" role="alert" data-testid="backup-load-error">
+                        <p className="text-sm text-[var(--muted)]">{t("modals:backupManager.loadFailed")}</p>
+                        <button
+                            className="inline-flex items-center gap-2 rounded-full bg-[var(--field)] px-4 py-2 text-sm text-[var(--text)] hover:bg-[var(--hover)]"
+                            type="button"
+                            data-testid="backup-retry-btn"
+                            onClick={() => void handleRetry()}
+                        >
+                            <RefreshCw className="h-4 w-4" />
+                            {t("modals:backupManager.retry")}
+                        </button>
+                    </div>
                 ) : backupFiles.length === 0 ? (
                     <p data-testid="backup-empty" className="py-8 text-center text-sm text-[var(--muted)]">
                         {t("modals:backupManager.noBackups")}
@@ -60,7 +84,7 @@ export function BackupManagerModal({ open, onClose }: BackupManagerModalProps) {
                             <div
                                 key={file.filename}
                                 data-testid="backup-item"
-                                className="group flex items-center gap-3 rounded-xl bg-[var(--field)] px-4 py-3 hover:bg-[var(--hover)]"
+                                className="group hover-reveal-parent flex items-center gap-3 rounded-xl bg-[var(--field)] px-4 py-3 hover:bg-[var(--hover)]"
                             >
                                 <div className="min-w-0 flex-1">
                                     <div className="truncate text-sm text-[var(--text)]">
@@ -102,20 +126,47 @@ export function BackupManagerModal({ open, onClose }: BackupManagerModalProps) {
                                     className="shrink-0 rounded-full p-2 text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] disabled:opacity-50"
                                     type="button"
                                     title={t("modals:backupManager.verifyBackup")}
+                                    aria-label={t("modals:backupManager.verifyBackup")}
                                     disabled={checkingFilename !== null}
                                     onClick={() => void handleVerify(file.filename)}
                                 >
                                     <RefreshCw className={`h-4 w-4 ${checkingFilename === file.filename ? "animate-spin" : ""}`} />
                                 </button>
-                                <button
-                                    data-testid="backup-delete-btn"
-                                    className="shrink-0 rounded-full p-2 text-[var(--muted)] opacity-0 transition-opacity hover:bg-red-500/10 hover:text-red-400 group-hover:opacity-100"
-                                    type="button"
-                                    title={t("modals:backupManager.deleteBackup")}
-                                    onClick={() => deleteBackup(file.filename)}
-                                >
-                                    <Trash2 className="h-4 w-4" />
-                                </button>
+                                {deleteConfirmingFilename === file.filename ? (
+                                    <div className="flex shrink-0 items-center gap-1.5" data-testid="backup-delete-confirmation">
+                                        <span className="text-xs text-[var(--muted)]">{t("modals:backupManager.confirmDelete")}</span>
+                                        <button
+                                            className="rounded-full bg-red-500/10 px-2.5 py-1 text-xs text-red-400 hover:bg-red-500/20"
+                                            type="button"
+                                            data-testid="backup-delete-confirm-btn"
+                                            onClick={async () => {
+                                                await deleteBackup(file.filename);
+                                                setDeleteConfirmingFilename(null);
+                                            }}
+                                        >
+                                            {t("modals:backupManager.confirmDeleteAction")}
+                                        </button>
+                                        <button
+                                            className="rounded-full px-2.5 py-1 text-xs text-[var(--muted)] hover:bg-[var(--hover)]"
+                                            type="button"
+                                            data-testid="backup-delete-cancel-btn"
+                                            onClick={() => setDeleteConfirmingFilename(null)}
+                                        >
+                                            {t("common:buttons.cancel")}
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <button
+                                        data-testid="backup-delete-btn"
+                                        className="hover-reveal shrink-0 rounded-full p-2 text-[var(--muted)] hover:bg-red-500/10 hover:text-red-400"
+                                        type="button"
+                                        title={t("modals:backupManager.deleteBackup")}
+                                        aria-label={t("modals:backupManager.deleteBackup")}
+                                        onClick={() => setDeleteConfirmingFilename(file.filename)}
+                                    >
+                                        <Trash2 className="h-4 w-4" />
+                                    </button>
+                                )}
                             </div>
                         ))}
                     </div>

@@ -4,6 +4,8 @@
   "newBtn": "New",
   "searchPlaceholder": "Search notes",
   "searching": "Searching",
+  "searchError": "Search failed. Please try again.",
+  "retry": "Retry search",
   "resultCount": "{{count}} notes",
   "selectMode": "Multi-select export",
   "selectedCount": "{{count}} selected",

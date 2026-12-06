@@ -19,6 +19,7 @@ interface AppState {
   paletteOpen: boolean;
   selectedItemId: string | null;
   theme: ThemeMode;
+  themePersistenceStatus: "saved" | "saving" | "error";
   alwaysOnTop: boolean;
   settingsSection: number | null;
   navigationHistory: AppPage[];
@@ -29,6 +30,7 @@ interface AppState {
   closePalette: () => void;
   selectItem: (id: string) => void;
   setTheme: (theme: ThemeMode) => void;
+  retryThemeSave: () => void;
   setAlwaysOnTop: (value: boolean) => Promise<void>;
   setSettingsSection: (section: number | null) => void;
 }
@@ -40,11 +42,30 @@ function applyThemeAttr(theme: ThemeMode) {
 // 同步应用默认主题，避免首屏闪烁
 applyThemeAttr("system");
 
+let themePersistSequence = 0;
+
+function persistTheme(theme: ThemeMode) {
+  const sequence = ++themePersistSequence;
+  useAppStore.setState({ themePersistenceStatus: "saving" });
+  void saveSettings({ theme })
+    .then(() => {
+      if (sequence === themePersistSequence) {
+        useAppStore.setState({ themePersistenceStatus: "saved" });
+      }
+    })
+    .catch(() => {
+      if (sequence === themePersistSequence) {
+        useAppStore.setState({ themePersistenceStatus: "error" });
+      }
+    });
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   currentPage: "workspace",
   paletteOpen: false,
   selectedItemId: null,
   theme: "system",
+  themePersistenceStatus: "saved",
   alwaysOnTop: false,
   settingsSection: null,
   navigationHistory: [],
@@ -140,8 +161,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   setTheme: (theme) => {
     applyThemeAttr(theme);
     set({ theme });
-    saveSettings({ theme }).catch(() => {});
+    persistTheme(theme);
   },
+  retryThemeSave: () => persistTheme(get().theme),
   setAlwaysOnTop: async (value) => {
     const previous = get().alwaysOnTop;
     const appWindow = getAppWindow();

@@ -286,6 +286,7 @@ class LibraryPage {
     await item.waitForDisplayed({ timeout: 10000 });
     await item.click();
     await waitForDisplayed(this.readerDrawer);
+    await waitForDisplayed("[data-testid='reader-preview-layout']", 15000);
   }
 
   async expectItemVisible(title) {

@@ -43,6 +43,10 @@ class BackupManagerModal {
       if (btns[index]) {
         await btns[index].click();
         await observePause();
+        const confirmBtn = "[data-testid='backup-delete-confirm-btn']";
+        await waitForDisplayed(confirmBtn);
+        await $(confirmBtn).click();
+        await observePause();
       }
     }
   }

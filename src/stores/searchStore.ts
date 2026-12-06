@@ -8,6 +8,7 @@ interface SearchState {
   results: SearchResultDto[];
   total: number;
   searching: boolean;
+  searchError: boolean;
   loadingMore: boolean;
   hasMore: boolean;
   setQuery: (q: string) => void;
@@ -22,15 +23,28 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   results: [],
   total: 0,
   searching: false,
+  searchError: false,
   loadingMore: false,
   hasMore: false,
 
-  setQuery: (q) => set({ query: q }),
+  setQuery: (q) => {
+    // Invalidate pending requests as soon as the query changes, before the debounced search starts.
+    _searchSeq += 1;
+    set({
+      query: q,
+      results: [],
+      total: 0,
+      searching: false,
+      searchError: false,
+      loadingMore: false,
+      hasMore: false,
+    });
+  },
 
   search: async (q, itemType, options) => {
     const seq = ++_searchSeq;
     if (!q.trim()) {
-      set({ query: q, results: [], total: 0, searching: false, loadingMore: false, hasMore: false });
+      set({ query: q, results: [], total: 0, searching: false, searchError: false, loadingMore: false, hasMore: false });
       return;
     }
     set({
@@ -39,6 +53,7 @@ export const useSearchStore = create<SearchState>((set, get) => ({
       total: 0,
       hasMore: false,
       searching: true,
+      searchError: false,
       loadingMore: false,
     });
     try {
@@ -50,10 +65,11 @@ export const useSearchStore = create<SearchState>((set, get) => ({
         total: page.total,
         hasMore: page.results.length < page.total,
         searching: false,
+        searchError: false,
       });
     } catch {
       if (seq !== _searchSeq) return;
-      set({ results: [], total: 0, hasMore: false, searching: false });
+      set({ results: [], total: 0, hasMore: false, searching: false, searchError: true });
     }
   },
 

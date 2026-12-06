@@ -239,7 +239,7 @@ export function TagManagerModal({ open, onClose }: TagManagerModalProps) {
             return (
               <div
                 key={tag.name}
-                className="group flex items-center gap-2 rounded-xl px-3 py-2 hover:bg-[var(--hover)]"
+                className="group hover-reveal-parent flex items-center gap-2 rounded-xl px-3 py-2 hover:bg-[var(--hover)]"
                 data-testid="tag-manager-tag-row"
               >
                 <span
@@ -248,7 +248,7 @@ export function TagManagerModal({ open, onClose }: TagManagerModalProps) {
                 />
                 <span className="flex-1 truncate text-sm text-[var(--text)]">#{tag.name}</span>
                 <span className="shrink-0 text-xs text-[var(--muted)]">{t("modals:tagManager.recordCount", { count })}</span>
-                <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                <div className="hover-reveal flex shrink-0 items-center gap-0.5">
                   {isDeleteConfirm ? (
                     <>
                       <button

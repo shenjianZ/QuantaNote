@@ -8,7 +8,6 @@ import { useToastStore } from "../stores/toastStore";
 import { VersionPanel, type VersionDto } from "../components/editor/VersionPanel";
 import { DocumentOutline, DocumentOutlineToggle } from "../components/editor/DocumentOutline";
 import { EditorDock } from "../components/dock/EditorDock";
-import { AiChatPanel } from "../components/dock/AiChatPanel";
 import type { VditorEditorHandle } from "../components/editor/VditorEditor";
 import { ContentWidthControl } from "../components/common/ContentWidthControl";
 import { generateAiSummary, generateAiTagSuggestions, getVersions, createVersion, updateVersion, restoreVersion, deleteVersion, setItemTags, reindexItemEmbedding, type ItemDto, type SummaryMode } from "../services/tauriCommands";
@@ -32,6 +31,7 @@ import { parseNoteProperties, updateNoteProperties, type NotePropertyUpdates } f
 import { useTagStore } from "../stores/tagStore";
 
 const VditorEditor = lazy(() => import("../components/editor/VditorEditor").then((m) => ({ default: m.VditorEditor })));
+const AiChatPanel = lazy(() => import("../components/dock/AiChatPanel").then((module) => ({ default: module.AiChatPanel })));
 
 function resolveTheme(mode: string): "dark" | "light" {
   if (mode === "light" || mode === "dark") return mode;
@@ -61,6 +61,8 @@ type ItemEcho = {
 export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: DocumentEditorPageProps) {
   const { t } = useTranslation(["document", "common"]);
   const selectedItemId = useAppStore((s) => s.selectedItemId);
+  const selectedItemIdRef = useRef(selectedItemId);
+  selectedItemIdRef.current = selectedItemId;
   const theme = useAppStore((s) => s.theme);
   const contentWidthProgress = useSettingsStore((s) => s.settings.contentWidthProgress);
   const showDocumentOutline = useSettingsStore((s) => s.settings.showDocumentOutline);
@@ -112,6 +114,8 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
   const latestSummary = useRef(summary);
   const latestSummaryMode = useRef<SummaryMode>("auto");
   const latestContent = useRef(content);
+  const saveRevisionRef = useRef(0);
+  const saveQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const savePromiseRef = useRef<Promise<boolean> | null>(null);
   const activeHeadingUpdateRef = useRef<(() => void) | null>(null);
   const deferredContent = useDeferredValue(content);
@@ -248,39 +252,54 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
     setSaved(true);
   }, [selectedItem]);
 
-  const save = useCallback(async (newTitle: string, newSummary: string, newContent: string, newSummaryMode?: SummaryMode): Promise<boolean> => {
-    if (!selectedItemId) return false;
-    const echo = queueItemEcho(selectedItemId, {
+  const save = useCallback(async (newTitle: string, newSummary: string, newContent: string, revision: number, newSummaryMode?: SummaryMode): Promise<boolean> => {
+    const itemId = selectedItemId;
+    if (!itemId) return false;
+    const resolvedSummaryMode = newSummaryMode ?? latestSummaryMode.current;
+    const isCurrentSave = () => selectedItemIdRef.current === itemId
+      && saveRevisionRef.current === revision
+      && latestTitle.current === newTitle
+      && latestSummary.current === newSummary
+      && latestContent.current === newContent
+      && latestSummaryMode.current === resolvedSummaryMode;
+    const echo = queueItemEcho(itemId, {
       title: newTitle,
       summary: newSummary,
       content: newContent,
-      summary_mode: newSummaryMode ?? latestSummaryMode.current,
+      summary_mode: resolvedSummaryMode,
     });
     try {
-      const resolvedSummaryMode = newSummaryMode ?? latestSummaryMode.current;
       const updates: Record<string, unknown> = {
         title: newTitle,
         summary: newSummary,
         content: newContent,
         summaryMode: resolvedSummaryMode,
       };
-      await updateItem(selectedItemId, updates);
-      setSaved(true);
+      await updateItem(itemId, updates);
+      if (isCurrentSave()) setSaved(true);
       // 全库问答开启时后台刷新该篇向量索引（fire-and-forget，不阻塞保存）
       if (useSettingsStore.getState().settings.aiRagEnabled) {
-        void reindexItemEmbedding(selectedItemId).catch(() => {});
+        void reindexItemEmbedding(itemId).catch(() => {});
       }
       return true;
     } catch (e) {
       removeItemEcho(echo);
       console.error("Save failed:", e);
-      useToastStore.getState().addToast("error", t("common:toast.saveFailed"));
+      if (isCurrentSave()) {
+        setSaved(false);
+        useToastStore.getState().addToast("error", t("common:toast.saveFailed"));
+      }
       return false;
     }
   }, [selectedItemId, updateItem, t]);
 
   const triggerSave = useCallback((newTitle: string, newSummary: string, newContent: string, newSummaryMode?: SummaryMode) => {
-    const promise = save(newTitle, newSummary, newContent, newSummaryMode);
+    const revision = ++saveRevisionRef.current;
+    setSaved(false);
+    const promise = saveQueueRef.current
+      .catch(() => false)
+      .then(() => save(newTitle, newSummary, newContent, revision, newSummaryMode));
+    saveQueueRef.current = promise.catch(() => false);
     savePromiseRef.current = promise;
     void promise.then(
       () => { if (savePromiseRef.current === promise) savePromiseRef.current = null; },
@@ -290,6 +309,7 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
   }, [save]);
 
   const scheduleSave = useCallback((newTitle: string, newSummary: string, newContent: string) => {
+    saveRevisionRef.current += 1;
     setSaved(false);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
@@ -299,19 +319,25 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
   }, [triggerSave]);
 
   const flushSave = useCallback(async () => {
-    if (debounceRef.current) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = null;
+    while (true) {
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+      const revisionBeforeSave = saveRevisionRef.current;
+      const previousSave = savePromiseRef.current;
+      const latestSave = triggerSave(latestTitle.current, latestSummary.current, latestContent.current);
+      const [latestResult] = await Promise.all([
+        latestSave,
+        previousSave && previousSave !== latestSave ? previousSave : Promise.resolve(true),
+      ]);
+      if (!latestResult) return false;
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+      if (saveRevisionRef.current === revisionBeforeSave + 1) return true;
     }
-    // Always write the latest refs before leaving. This covers the window where the
-    // debounce timer has not fired yet, and also waits for a save already in flight.
-    const previousSave = savePromiseRef.current;
-    const latestSave = triggerSave(latestTitle.current, latestSummary.current, latestContent.current);
-    const [latestResult] = await Promise.all([
-      latestSave,
-      previousSave && previousSave !== latestSave ? previousSave : Promise.resolve(true),
-    ]);
-    return latestResult;
   }, [triggerSave]);
 
   function handleTitleChange(value: string) {
@@ -352,10 +378,34 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
   }, [scheduleSave]);
 
   async function handleRegenerateSummary() {
-    if (!selectedItemId || !(await flushSave())) return;
+    const itemId = selectedItemId;
+    if (!itemId || !(await flushSave()) || selectedItemIdRef.current !== itemId) return;
+    const sourceRevision = saveRevisionRef.current;
+    const sourceTitle = latestTitle.current;
+    const sourceContent = latestContent.current;
+    const echo = queueItemEcho(itemId, { title: sourceTitle, content: sourceContent });
     setSaved(false);
     try {
-      const updated = await regenerateSummary(selectedItemId);
+      const updated = await regenerateSummary(itemId);
+      if (selectedItemIdRef.current !== itemId) {
+        removeItemEcho(echo);
+        return;
+      }
+      if (
+        saveRevisionRef.current !== sourceRevision
+        || latestTitle.current !== sourceTitle
+        || latestContent.current !== sourceContent
+      ) {
+        removeItemEcho(echo);
+        const saveResult = await triggerSave(
+          latestTitle.current,
+          latestSummary.current,
+          latestContent.current,
+          latestSummaryMode.current,
+        );
+        if (saveResult) useToastStore.getState().addToast("info", t("document:aiResultStale"));
+        return;
+      }
       setTitle(updated.title);
       setSummary(updated.summary || "");
       setSummaryMode(updated.summary_mode === "manual" ? "manual" : "auto");
@@ -365,8 +415,14 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
       setSaved(true);
       useToastStore.getState().addToast("success", t("document:summaryRegenerated"));
     } catch (e) {
+      removeItemEcho(echo);
       console.error("Regenerate summary failed:", e);
-      setSaved(true);
+      if (
+        selectedItemIdRef.current === itemId
+        && saveRevisionRef.current === sourceRevision
+        && latestTitle.current === sourceTitle
+        && latestContent.current === sourceContent
+      ) setSaved(true);
       useToastStore.getState().addToast("error", t("common:toast.itemUpdateFailed"));
     }
   }
@@ -378,6 +434,9 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
       return;
     }
     if (!(await flushSave())) return;
+    const sourceItemId = selectedItemId;
+    if (!sourceItemId || selectedItemIdRef.current !== sourceItemId) return;
+    const sourceRevision = saveRevisionRef.current;
 
     setAiGenerating(true);
     setSaved(false);
@@ -385,6 +444,15 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
     const sourceContent = latestContent.current;
     try {
       const generated = await generateAiSummary(sourceTitle, sourceContent);
+      if (
+        selectedItemIdRef.current !== sourceItemId
+        || saveRevisionRef.current !== sourceRevision
+        || latestTitle.current !== sourceTitle
+        || latestContent.current !== sourceContent
+      ) {
+        useToastStore.getState().addToast("info", t("document:aiResultStale"));
+        return;
+      }
       latestSummary.current = generated;
       latestSummaryMode.current = "manual";
       setSummary(generated);
@@ -394,8 +462,15 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
       useToastStore.getState().addToast("success", t("document:aiSummaryGenerated"));
     } catch (error) {
       console.error("AI summary generation failed:", error);
-      setSaved(true);
-      useToastStore.getState().addToast("error", t("common:toast.aiSummaryFailed"));
+      if (
+        selectedItemIdRef.current === sourceItemId
+        && saveRevisionRef.current === sourceRevision
+        && latestTitle.current === sourceTitle
+        && latestContent.current === sourceContent
+      ) {
+        setSaved(true);
+        useToastStore.getState().addToast("error", t("common:toast.aiSummaryFailed"));
+      }
     } finally {
       setAiGenerating(false);
     }
@@ -414,12 +489,24 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
       return;
     }
     if (!(await flushSave())) return;
+    const sourceItemId = selectedItemId;
+    if (!sourceItemId || selectedItemIdRef.current !== sourceItemId) return;
+    const sourceRevision = saveRevisionRef.current;
 
     setAiTagGenerating(true);
     const sourceTitle = latestTitle.current;
     const sourceContent = latestContent.current;
     try {
       const generated = await generateAiTagSuggestions(sourceTitle, sourceContent);
+      if (
+        selectedItemIdRef.current !== sourceItemId
+        || saveRevisionRef.current !== sourceRevision
+        || latestTitle.current !== sourceTitle
+        || latestContent.current !== sourceContent
+      ) {
+        useToastStore.getState().addToast("info", t("document:aiResultStale"));
+        return;
+      }
       const existing = new Set(itemTags.map((tag) => tag.name.trim().toLowerCase()));
       const suggestions = generated
         .map((tag) => tag.trim().replace(/^#+/, "").trim())
@@ -435,7 +522,12 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
       setAiTagModalOpen(true);
     } catch (error) {
       console.error("AI tag suggestion failed:", error);
-      useToastStore.getState().addToast("error", t("common:toast.aiTagsFailed"));
+      if (
+        selectedItemIdRef.current === sourceItemId
+        && saveRevisionRef.current === sourceRevision
+        && latestTitle.current === sourceTitle
+        && latestContent.current === sourceContent
+      ) useToastStore.getState().addToast("error", t("common:toast.aiTagsFailed"));
     } finally {
       setAiTagGenerating(false);
     }
@@ -590,35 +682,71 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
   }
 
   async function handleRestore(version: VersionDto) {
+    const itemId = selectedItemId;
+    if (!itemId || !(await flushSave()) || selectedItemIdRef.current !== itemId) return;
+    const restoreRevision = saveRevisionRef.current;
+    setSaved(false);
+
     try {
       const updatedItem = await restoreVersion(version.id) as ItemDto;
-      setContent(updatedItem.content);
-      setTitle(updatedItem.title);
-      setSummary(updatedItem.summary || "");
-      setSummaryMode(updatedItem.summary_mode === "manual" ? "manual" : "auto");
-      latestTitle.current = updatedItem.title;
-      latestSummary.current = updatedItem.summary || "";
-      latestSummaryMode.current = updatedItem.summary_mode === "manual" ? "manual" : "auto";
-      latestContent.current = updatedItem.content;
-      setSaved(true);
-      editorRef.current?.setValue(updatedItem.content);
+      const restoredSummary = updatedItem.summary || "";
+      const restoredSummaryMode = updatedItem.summary_mode === "manual" ? "manual" : "auto";
+      if (useItemStore.getState().selectedItem?.id === itemId) {
+        queueItemEcho(itemId, {
+          title: updatedItem.title,
+          summary: restoredSummary,
+          content: updatedItem.content,
+          summary_mode: restoredSummaryMode,
+        });
+      }
+      useItemStore.setState((state) => ({
+        items: state.items.map((item) => item.id === itemId ? updatedItem : item),
+        selectedItem: state.selectedItem?.id === itemId ? updatedItem : state.selectedItem,
+      }));
 
-      if (selectedItemId) {
+      if (selectedItemIdRef.current === itemId && saveRevisionRef.current !== restoreRevision) {
+        const savedLatestEdits = await triggerSave(
+          latestTitle.current,
+          latestSummary.current,
+          latestContent.current,
+          latestSummaryMode.current,
+        );
+        if (savedLatestEdits) {
+          useToastStore.getState().addToast("info", t("document:restoreVersionStale"));
+        }
+      } else if (selectedItemIdRef.current === itemId) {
+        setContent(updatedItem.content);
+        setTitle(updatedItem.title);
+        setSummary(restoredSummary);
+        setSummaryMode(restoredSummaryMode);
+        latestTitle.current = updatedItem.title;
+        latestSummary.current = restoredSummary;
+        latestSummaryMode.current = restoredSummaryMode;
+        latestContent.current = updatedItem.content;
+        setSaved(true);
+        editorRef.current?.setValue(updatedItem.content);
+      }
+
+      if (selectedItemIdRef.current === itemId) {
         setVersionsLoaded(false);
         try {
-          const refreshedVersions = await getVersions(selectedItemId);
-          setVersions(refreshedVersions as VersionDto[]);
+          const refreshedVersions = await getVersions(itemId);
+          if (selectedItemIdRef.current === itemId) setVersions(refreshedVersions as VersionDto[]);
         } catch (refreshError) {
           console.error("Refresh versions after restore failed:", refreshError);
         } finally {
-          setVersionsLoaded(true);
+          if (selectedItemIdRef.current === itemId) setVersionsLoaded(true);
         }
       }
 
+      if (selectedItemIdRef.current === itemId && saveRevisionRef.current !== restoreRevision) return;
       useToastStore.getState().addToast("success", t("common:toast.versionRestored"));
     } catch (e) {
       console.error("Restore version failed:", e);
-      useToastStore.getState().addToast("error", t("common:toast.versionRestoreFailed"));
+      if (selectedItemIdRef.current === itemId) {
+        setSaved(false);
+        useToastStore.getState().addToast("error", t("common:toast.versionRestoreFailed"));
+      }
     }
   }
 
@@ -686,11 +814,17 @@ export function DocumentEditorPage({ onBackToPreview, onModalStateChange }: Docu
             />
           ),
           chat: (
-            <AiChatPanel
-              itemId={selectedItemId ?? ""}
-              title={title}
-              content={content}
-            />
+            <Suspense fallback={(
+              <div className="grid h-full place-items-center text-xs text-[var(--muted)]" role="status" data-testid="doc-ai-chat-loading">
+                {t("common:buttons.loading")}
+              </div>
+            )}>
+              <AiChatPanel
+                itemId={selectedItemId ?? ""}
+                title={title}
+                content={content}
+              />
+            </Suspense>
           ),
         }}
       />

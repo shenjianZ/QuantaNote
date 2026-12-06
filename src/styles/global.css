@@ -1,5 +1,22 @@
 @import "tailwindcss";
 
+/* Reveal secondary actions on hover-capable devices; keep them discoverable on touch and keyboard. */
+.hover-reveal {
+    opacity: 1;
+    transition: opacity 200ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .hover-reveal-parent .hover-reveal {
+        opacity: 0;
+    }
+
+    .hover-reveal-parent:hover .hover-reveal,
+    .hover-reveal-parent:focus-within .hover-reveal {
+        opacity: 1;
+    }
+}
+
 /* JetBrains Mono - latin subset (variable weight) */
 @font-face {
     font-family: "JetBrains Mono";

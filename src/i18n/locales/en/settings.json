@@ -1,4 +1,8 @@
 {
+  "persistence": {
+    "saveFailed": "Settings could not be saved to the local database.",
+    "retry": "Retry saving"
+  },
   "menu": {
     "appearance": "Appearance",
     "font": "Font",
@@ -84,6 +88,7 @@
     "predefined": "Predefined",
     "custom": "Custom",
     "addCustomColor": "Add Custom Color",
+    "removeCustomColor": "Remove custom color {{name}}",
     "colors": {
       "green": "Green",
       "blue": "Blue",

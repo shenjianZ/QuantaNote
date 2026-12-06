@@ -82,12 +82,16 @@
   "backupManager": {
     "title": "Backup Manager",
     "noBackups": "No backups",
+    "loadFailed": "Could not load backups. Check the backup directory and try again.",
+    "retry": "Retry",
     "automatic": "Automatic",
     "manual": "Manual",
     "verified": "Integrity verified",
     "invalid": "Verification failed",
     "verifyBackup": "Check backup integrity",
     "deleteBackup": "Delete this backup",
+    "confirmDelete": "Delete this backup?",
+    "confirmDeleteAction": "Delete backup",
     "close": "Close"
   },
   "colorPicker": {

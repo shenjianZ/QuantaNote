@@ -13,11 +13,13 @@ const VditorEditor = lazy(() => import("../components/editor/VditorEditor").then
 interface WorkspacePageProps {
   onQuickCreate: (content: string) => Promise<void>;
   onViewSaved?: () => void;
+  draft?: string;
+  onDraftChange?: (draft: string) => void;
 }
 
-export function WorkspacePage({ onQuickCreate, onViewSaved }: WorkspacePageProps) {
+export function WorkspacePage({ onQuickCreate, onViewSaved, draft = "", onDraftChange }: WorkspacePageProps) {
   const { t } = useTranslation(["workspace", "common"]);
-  const [draft, setDraft] = useState("");
+  const [localDraft, setLocalDraft] = useState(draft);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const workspaceSaveShortcut = useSettingsStore((s) => s.settings.shortcuts["workspace.save"]);
@@ -25,10 +27,18 @@ export function WorkspacePage({ onQuickCreate, onViewSaved }: WorkspacePageProps
   const theme = useAppStore((s) => s.theme);
   const savingRef = useRef(saving);
   const onQuickCreateRef = useRef(onQuickCreate);
-  const canSave = Boolean(draft.trim()) && !saving;
+  const onDraftChangeRef = useRef(onDraftChange);
+  const currentDraft = onDraftChange ? draft : localDraft;
+  const canSave = Boolean(currentDraft.trim()) && !saving;
 
   useEffect(() => { savingRef.current = saving; }, [saving]);
   useEffect(() => { onQuickCreateRef.current = onQuickCreate; }, [onQuickCreate]);
+  useEffect(() => { onDraftChangeRef.current = onDraftChange; }, [onDraftChange]);
+
+  function updateDraft(value: string) {
+    setLocalDraft(value);
+    onDraftChangeRef.current?.(value);
+  }
 
   useEffect(() => {
     if (!saved) return;
@@ -49,7 +59,7 @@ export function WorkspacePage({ onQuickCreate, onViewSaved }: WorkspacePageProps
   }, [onQuickCreate, workspaceSaveShortcut]);
 
   async function handleQuickSave() {
-    const currentValue = editorRef.current?.getValue() ?? draft;
+    const currentValue = editorRef.current?.getValue() ?? currentDraft;
     const text = currentValue.trim();
     if (!text || savingRef.current) {
       setSaved(false);
@@ -58,9 +68,14 @@ export function WorkspacePage({ onQuickCreate, onViewSaved }: WorkspacePageProps
     setSaving(true);
     try {
       await onQuickCreateRef.current(text);
-      editorRef.current?.setValue("");
-      setDraft("");
-      setSaved(true);
+      // Keep text entered while the asynchronous save was in progress.
+      if ((editorRef.current?.getValue() ?? currentDraft) === currentValue) {
+        editorRef.current?.setValue("");
+        updateDraft("");
+        setSaved(true);
+      } else {
+        setSaved(false);
+      }
       useToastStore.getState().addToast("success", t("common:toast.saveSuccess"));
     } catch {
       useToastStore.getState().addToast("error", t("common:toast.saveFailed"));
@@ -95,9 +110,9 @@ export function WorkspacePage({ onQuickCreate, onViewSaved }: WorkspacePageProps
             <Suspense fallback={<div className="flex h-full items-center justify-center text-[var(--muted)]"><Loader2 className="mr-2 h-4 w-4 animate-spin" />{t("workspace:loadingEditor")}</div>}>
               <VditorEditor
                 ref={editorRef}
-                initialValue={draft}
+                initialValue={currentDraft}
                 onChange={(value) => {
-                  setDraft(value);
+                  updateDraft(value);
                   if (saved) setSaved(false);
                 }}
                 theme={theme === "light" ? "light" : "dark"}

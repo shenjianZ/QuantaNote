@@ -59,6 +59,12 @@ describe("Library reader and item actions", () => {
       content: "| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n|     |     | 01   |\n|     |     | 01   |",
     });
     await seedItem({
+      title: "目录跳转长笔记",
+      content: Array.from({ length: 20 }, (_, index) =>
+        `# 跳转标题 ${index + 1}\n\n${"正文内容 ".repeat(80)}`,
+      ).join("\n\n"),
+    });
+    await seedItem({
       title: "丰富预览笔记",
       content: [
         "# 阅读标题",
@@ -105,6 +111,43 @@ describe("Library reader and item actions", () => {
     const drawer = await $(LibraryPage.readerDrawer);
     const text = await drawer.getText();
     expect(text).toContain("普通笔记");
+  });
+
+  it("keeps the reader header visible when selecting a distant outline heading", async () => {
+    await LibraryPage.closeReader();
+    await LibraryPage.clickItem("目录跳转长笔记");
+    const outlineTab = await $("[data-testid='editor-sidebar-tab-outline']");
+    await outlineTab.click();
+    const target = await $("[data-testid='document-outline-item-19']");
+    await target.waitForExist({ timeout: 5000 });
+    const before = await browser.execute(() => {
+      const drawer = document.querySelector("[data-testid='reader-drawer']");
+      return { headerTop: drawer.querySelector("header").getBoundingClientRect().top, drawerScrollTop: drawer.scrollTop };
+    });
+    await browser.execute(() => {
+      const item = document.querySelector("[data-testid='document-outline-item-19']");
+      const nav = item.closest("nav");
+      nav.scrollTop = nav.scrollHeight;
+    });
+    await target.click();
+    await browser.waitUntil(() => browser.execute(() => {
+      const preview = document.querySelector("[data-testid='reader-preview-layout']");
+      const container = preview.parentElement;
+      const heading = preview.querySelectorAll(".markdown-heading")[19];
+      const rect = heading.getBoundingClientRect();
+      const bounds = container.getBoundingClientRect();
+      return container.scrollTop > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+    }), { timeout: 5000, timeoutMsg: "The selected reader heading did not become visible" });
+    await pause(600);
+    const after = await browser.execute(() => {
+      const drawer = document.querySelector("[data-testid='reader-drawer']");
+      return { headerTop: drawer.querySelector("header").getBoundingClientRect().top, drawerScrollTop: drawer.scrollTop };
+    });
+    expect(Math.abs(after.headerTop - before.headerTop)).toBeLessThan(2);
+    expect(after.drawerScrollTop).toBe(before.drawerScrollTop);
+    await expect($(LibraryPage.readerEditBtn)).toBeDisplayed();
+    await LibraryPage.closeReader();
+    await LibraryPage.clickItem("普通笔记");
   });
 
   it("keeps preview table border aligned with cells", async () => {

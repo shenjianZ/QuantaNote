@@ -172,6 +172,25 @@ describe("LibraryPage", () => {
     expect(props.onPreviewRequestClear).toHaveBeenCalled();
   });
 
+  it("scrolls only the reader content when selecting an outline heading", async () => {
+    const item = createMockItem({ id: "item-1", title: "Note A" });
+    useItemStore.setState({ selectedItem: { ...defaultSelectedItem, id: "item-1", title: "Note A", content: "# First\n\n## Second" } });
+    useSettingsStore.setState((state) => ({ settings: { ...state.settings, editorSidebarTab: "outline" } }));
+    const { user } = setup(<LibraryPage {...makeProps({ selectedItem: item })} />);
+    await user.click(screen.getByText("Note A"));
+    const preview = await screen.findByTestId("reader-preview-layout", {}, { timeout: 5000 });
+    const scrollContainer = preview.parentElement as HTMLElement;
+    const heading = preview.querySelectorAll<HTMLElement>(".markdown-heading")[1];
+    expect(heading).toBeTruthy();
+    const scrollTo = vi.fn();
+    scrollContainer.scrollTo = scrollTo;
+    scrollContainer.scrollTop = 50;
+    vi.spyOn(scrollContainer, "getBoundingClientRect").mockReturnValue({ top: 100 } as DOMRect);
+    vi.spyOn(heading, "getBoundingClientRect").mockReturnValue({ top: 400 } as DOMRect);
+    await user.click(screen.getByTestId("document-outline-item-1"));
+    expect(scrollTo).toHaveBeenCalledWith({ top: 350, behavior: "smooth" });
+  });
+
   it("shows forward links and opens the resolved target", async () => {
     vi.mocked(getNoteLinks).mockResolvedValue([{
       source_id: "item-1",

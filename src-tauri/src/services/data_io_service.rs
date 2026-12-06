@@ -948,13 +948,15 @@ pub fn import_data_zip_bytes(
 
     let imports_dir = paths::quantanote_dir().join("imports");
     std::fs::create_dir_all(&imports_dir).map_err(|e| AppError::Io(e.to_string()))?;
-    let path = imports_dir.join(format!(
-        "quantanote-import-{}.zip",
-        chrono::Local::now().format("%Y%m%d-%H%M%S")
-    ));
-    std::fs::write(&path, data).map_err(|e| AppError::Io(e.to_string()))?;
+    let path = imports_dir.join(format!("quantanote-import-{}.zip", uuid::Uuid::new_v4()));
+    if let Err(error) = std::fs::write(&path, data) {
+        let _ = std::fs::remove_file(&path);
+        return Err(AppError::Io(error.to_string()));
+    }
 
-    import_data_zip(db, &path.to_string_lossy(), options)
+    let result = import_data_zip(db, &path.to_string_lossy(), options);
+    let _ = std::fs::remove_file(&path);
+    result
 }
 
 pub fn import_data_zip(db: &DbState, path: &str, options: &ImportOptions) -> Result<(), AppError> {

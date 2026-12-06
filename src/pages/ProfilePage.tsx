@@ -202,7 +202,8 @@ export function ProfilePage({ onNavigate }: { onNavigate: (page: AppPage) => voi
             {/* Avatar + Email */}
             <div className="flex items-center gap-4">
               <button
-                className="group relative flex h-16 w-16 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-80 disabled:opacity-50"
+                className="group hover-reveal-parent relative flex h-16 w-16 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-80 disabled:opacity-50"
+                aria-label={t("profile:uploadAvatar")}
                 onClick={async () => {
                   const path = await open({
                     multiple: false,
@@ -225,8 +226,8 @@ export function ProfilePage({ onNavigate }: { onNavigate: (page: AppPage) => voi
                 ) : (
                   <User className="h-8 w-8" />
                 )}
-                <div className="absolute inset-0 flex items-center justify-center rounded-full bg-black/0 transition-colors group-hover:bg-black/30">
-                  <Camera className="h-5 w-5 text-white opacity-0 transition-opacity group-hover:opacity-100" />
+                <div className="absolute inset-0 flex items-center justify-center rounded-full bg-black/0 transition-colors group-hover:bg-black/30 group-focus-visible:bg-black/30">
+                  <Camera className="hover-reveal h-5 w-5 text-white" />
                 </div>
               </button>
               <div>

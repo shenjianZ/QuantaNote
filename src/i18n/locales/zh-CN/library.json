@@ -4,6 +4,8 @@
   "newBtn": "新建",
   "searchPlaceholder": "搜索记录",
   "searching": "搜索中",
+  "searchError": "搜索失败，请重试。",
+  "retry": "重试搜索",
   "resultCount": "共 {{count}} 条记录",
   "selectMode": "多选导出",
   "selectedCount": "已选 {{count}} 篇",

@@ -22,6 +22,10 @@ export function SettingsPage({ theme = "system", onThemeChange }: SettingsPagePr
     const { t } = useTranslation(["settings", "common"]);
     const settingsSection = useAppStore((s) => s.settingsSection);
     const setSettingsSection = useAppStore((s) => s.setSettingsSection);
+    const settingsPersistenceStatus = useSettingsStore((s) => s.settingsPersistenceStatus);
+    const retrySettingsSave = useSettingsStore((s) => s.retrySettingsSave);
+    const themePersistenceStatus = useAppStore((s) => s.themePersistenceStatus);
+    const retryThemeSave = useAppStore((s) => s.retryThemeSave);
     const [activeSection, setActiveSection] = useState(settingsSection ?? 0);
 
     // 全局设置由应用启动时初始化，备份配置供同步分区使用。
@@ -57,6 +61,7 @@ export function SettingsPage({ theme = "system", onThemeChange }: SettingsPagePr
                             className={`flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-3 text-sm ${index === activeSection ? "bg-[var(--nav-active)] text-[var(--text)] font-medium" : "text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"}`}
                             key={item.label}
                             data-testid={`settings-nav-${index}`}
+                            aria-current={index === activeSection ? "page" : undefined}
                             onClick={() => setActiveSection(index)}
                             type="button"
                         >
@@ -68,6 +73,22 @@ export function SettingsPage({ theme = "system", onThemeChange }: SettingsPagePr
             </nav>
 
             <main className="min-h-0 flex-1 overflow-auto rounded-3xl border border-[var(--line)] bg-[var(--paper)] p-3 sm:p-5">
+                {(settingsPersistenceStatus === "error" || themePersistenceStatus === "error") && (
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger)]/5 px-4 py-3" role="alert" data-testid="settings-save-error">
+                        <span className="text-sm text-[var(--text)]">{t("settings:persistence.saveFailed")}</span>
+                        <button
+                            className="rounded-full bg-[var(--field)] px-4 py-2 text-sm font-medium text-[var(--text)] hover:bg-[var(--hover)]"
+                            type="button"
+                            data-testid="settings-save-retry-btn"
+                            onClick={() => {
+                                if (settingsPersistenceStatus === "error") retrySettingsSave();
+                                if (themePersistenceStatus === "error") retryThemeSave();
+                            }}
+                        >
+                            {t("settings:persistence.retry")}
+                        </button>
+                    </div>
+                )}
                 {activeSection === 0 && <AppearanceSection theme={theme} onThemeChange={onThemeChange} />}
                 {activeSection === 1 && <EditorSection />}
                 {activeSection === 2 && <ShortcutsSection />}

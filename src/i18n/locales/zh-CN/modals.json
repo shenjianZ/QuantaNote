@@ -82,12 +82,16 @@
   "backupManager": {
     "title": "备份管理",
     "noBackups": "暂无备份记录",
+    "loadFailed": "读取备份列表失败，请检查备份目录后重试。",
+    "retry": "重试",
     "automatic": "自动",
     "manual": "手动",
     "verified": "完整性已验证",
     "invalid": "校验失败",
     "verifyBackup": "检查备份完整性",
     "deleteBackup": "删除此备份",
+    "confirmDelete": "确定删除此备份吗？",
+    "confirmDeleteAction": "删除备份",
     "close": "关闭"
   },
   "colorPicker": {

@@ -2,6 +2,8 @@
   "searchPlaceholder": "Search commands or notes",
   "searchLabel": "Command palette",
   "noResults": "No matching commands or notes",
+  "searchError": "Search failed. Check local data and try again.",
+  "retry": "Retry search",
   "hint": "Type to search commands or notes",
   "commands": {
     "newNote": "New note",

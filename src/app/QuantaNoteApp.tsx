@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -12,10 +12,6 @@ import { ToastContainer } from "../components/common/ToastContainer";
 import { TemplatePickerModal } from "../components/templates/TemplatePickerModal";
 import { ErrorBoundary } from "../components/common/ErrorBoundary";
 import { WorkspacePage } from "../pages/WorkspacePage";
-import { LibraryPage } from "../pages/LibraryPage";
-import { DocumentEditorPage } from "../pages/DocumentEditorPage";
-import { SettingsPage } from "../pages/SettingsPage";
-import { ProfilePage } from "../pages/ProfilePage";
 import { LanguageSetupPage } from "../pages/LanguageSetupPage";
 import { useAppStore } from "../stores/appStore";
 import { useItemStore } from "../stores/itemStore";
@@ -81,6 +77,19 @@ const SHOW_FLOATING_BALL_EVENT = "quantanote:show-floating-ball-window";
 const HIDE_FLOATING_BALL_EVENT = "quantanote:hide-floating-ball-window";
 const EXIT_BACK_WINDOW_MS = 2000;
 const TOP_LEVEL_PAGES: AppPage[] = ["workspace", "library", "settings"];
+const WORKSPACE_DRAFT_STORAGE_KEY = "quantanote-workspace-draft";
+const LibraryPage = lazy(() => import("../pages/LibraryPage").then((module) => ({ default: module.LibraryPage })));
+const DocumentEditorPage = lazy(() => import("../pages/DocumentEditorPage").then((module) => ({ default: module.DocumentEditorPage })));
+const SettingsPage = lazy(() => import("../pages/SettingsPage").then((module) => ({ default: module.SettingsPage })));
+const ProfilePage = lazy(() => import("../pages/ProfilePage").then((module) => ({ default: module.ProfilePage })));
+
+function loadWorkspaceDraft() {
+    try {
+        return window.localStorage.getItem(WORKSPACE_DRAFT_STORAGE_KEY) ?? "";
+    } catch {
+        return "";
+    }
+}
 
 interface PhysicalWorkArea {
     left: number;
@@ -228,6 +237,7 @@ export function QuantaNoteApp() {
     const hasSelectedLanguage = useSettingsStore((s) => s.hasSelectedLanguage);
     const shortcutBindings = useSettingsStore((s) => s.settings.shortcuts);
     const [initDone, setInitDone] = useState(false);
+    const [workspaceDraft, setWorkspaceDraft] = useState(loadWorkspaceDraft);
     const [previewRequest, setPreviewRequest] = useState<{
         itemId: string;
         requestId: number;
@@ -236,6 +246,19 @@ export function QuantaNoteApp() {
     const [anyModalOpen, setAnyModalOpen] = useState(false);
     const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
     const lastExitBackAtRef = useRef(0);
+
+    const handleWorkspaceDraftChange = useCallback((draft: string) => {
+        setWorkspaceDraft(draft);
+        try {
+            if (draft.length > 0) {
+                window.localStorage.setItem(WORKSPACE_DRAFT_STORAGE_KEY, draft);
+            } else {
+                window.localStorage.removeItem(WORKSPACE_DRAFT_STORAGE_KEY);
+            }
+        } catch {
+            // The in-memory draft still survives page navigation if storage is unavailable.
+        }
+    }, []);
 
     useEffect(() => {
         preloadVditorResources();
@@ -1009,40 +1032,51 @@ export function QuantaNoteApp() {
             onNewNote={handleCreateNote}
             itemCount={dbItemCount ?? undefined}
         >
-            {currentPage === "workspace" && (
-                <WorkspacePage
-                    onQuickCreate={handleQuickCreate}
-                    onViewSaved={handleViewLastQuickCreated}
-                />
-            )}
-            {currentPage === "library" && (
-                <LibraryPage
-                    items={displayItems}
-                    selectedItem={selectedItem}
-                    onSelectItem={handleSelectItem}
-                    onOpenLinkedNote={handleOpenLinkedNote}
-                    onCreateItem={handleCreateNote}
-                    onOpenDocument={() => navigate("document")}
-                    onOpenDailyNote={handleOpenDailyNote}
-                    previewRequest={previewRequest}
-                    onPreviewItemOpen={handlePreviewItemOpen}
-                    onPreviewRequestClear={handlePreviewRequestClear}
-                    onReaderOpenChange={setReaderOpen}
-                    onModalStateChange={setAnyModalOpen}
-                />
-            )}
-            {currentPage === "document" && (
-                <DocumentEditorPage
-                    onBackToPreview={handleBackToPreview}
-                    onModalStateChange={setAnyModalOpen}
-                />
-            )}
-            {currentPage === "settings" && (
-                <SettingsPage theme={theme} onThemeChange={setTheme} />
-            )}
-            {currentPage === "profile" && (
-                <ProfilePage onNavigate={navigate} />
-            )}
+            <Suspense
+                fallback={(
+                    <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--muted)]" role="status" aria-live="polite">
+                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--muted)] border-t-transparent" aria-hidden="true" />
+                        {i18n.t("common:buttons.loading")}
+                    </div>
+                )}
+            >
+                {currentPage === "workspace" && (
+                    <WorkspacePage
+                        onQuickCreate={handleQuickCreate}
+                        onViewSaved={handleViewLastQuickCreated}
+                        draft={workspaceDraft}
+                        onDraftChange={handleWorkspaceDraftChange}
+                    />
+                )}
+                {currentPage === "library" && (
+                    <LibraryPage
+                        items={displayItems}
+                        selectedItem={selectedItem}
+                        onSelectItem={handleSelectItem}
+                        onOpenLinkedNote={handleOpenLinkedNote}
+                        onCreateItem={handleCreateNote}
+                        onOpenDocument={() => navigate("document")}
+                        onOpenDailyNote={handleOpenDailyNote}
+                        previewRequest={previewRequest}
+                        onPreviewItemOpen={handlePreviewItemOpen}
+                        onPreviewRequestClear={handlePreviewRequestClear}
+                        onReaderOpenChange={setReaderOpen}
+                        onModalStateChange={setAnyModalOpen}
+                    />
+                )}
+                {currentPage === "document" && (
+                    <DocumentEditorPage
+                        onBackToPreview={handleBackToPreview}
+                        onModalStateChange={setAnyModalOpen}
+                    />
+                )}
+                {currentPage === "settings" && (
+                    <SettingsPage theme={theme} onThemeChange={setTheme} />
+                )}
+                {currentPage === "profile" && (
+                    <ProfilePage onNavigate={navigate} />
+                )}
+            </Suspense>
 
             <CommandPalette
                 open={paletteOpen}

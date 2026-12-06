@@ -6,7 +6,6 @@ import { getDbPath, saveBinaryFile, saveToFile } from "../services/tauriCommands
 import type { MarkdownAttachment } from "./markdownAttachments";
 import { useToastStore } from "../stores/toastStore";
 import { isMobile } from "./platform";
-import { buildNoteHtmlDocument } from "./exportHtml";
 
 /** 与 Rust 端 sanitize_markdown_filename 对齐：ASCII 白名单 + 非 ASCII 保留 + Windows 非法字符过滤。 */
 export function sanitizeExportFilename(name: string): string {
@@ -94,6 +93,7 @@ export async function exportNoteAsMarkdown(
 export async function exportNoteAsHtml(options: ExportContext): Promise<boolean> {
   const { title, content, attachments = [], lang = "zh_CN" } = options;
   try {
+    const { buildNoteHtmlDocument } = await import("./exportHtml");
     const html = await buildNoteHtmlDocument({ title, content, attachments, lang });
     const filename = `${sanitizeExportFilename(title)}.html`;
     if (isMobile()) {

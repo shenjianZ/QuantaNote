@@ -2,6 +2,8 @@
   "searchPlaceholder": "搜索命令或笔记",
   "searchLabel": "命令面板",
   "noResults": "没有匹配的命令或笔记",
+  "searchError": "搜索失败，请检查本地数据后重试。",
+  "retry": "重试搜索",
   "hint": "输入关键词搜索命令或笔记",
   "commands": {
     "newNote": "新建笔记",

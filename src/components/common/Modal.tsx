@@ -21,6 +21,33 @@ const RESPONSIVE_MAX_WIDTH_CLASSES: Record<string, string> = {
   "max-w-3xl": "sm:max-w-3xl",
 };
 
+const DIALOG_FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
+
+function getDialogFocusableElements(dialog: HTMLElement) {
+  return Array.from(dialog.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE_SELECTOR)).filter((element) => {
+    if (element.closest("[hidden], [aria-hidden='true']")) return false;
+    const style = window.getComputedStyle(element);
+    return style.display !== "none" && style.visibility !== "hidden";
+  });
+}
+
+function isTextEditingTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target.closest("[contenteditable='true']")) return true;
+  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLInputElement) {
+    return ["text", "search", "url", "tel", "email", "password", "number"].includes(target.type);
+  }
+  return false;
+}
+
 export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg", headerExtra, dialogStyle }: ModalProps) {
   const { t } = useTranslation(["common"]);
   const responsiveMaxWidth = RESPONSIVE_MAX_WIDTH_CLASSES[maxWidth] ?? RESPONSIVE_MAX_WIDTH_CLASSES["max-w-lg"];
@@ -34,14 +61,20 @@ export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg", h
   // 否则焦点总是落在头部关闭按钮上，用户无法直接打字。
   useEffect(() => {
     if (!open) return;
+    const previouslyFocused = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
     const timer = setTimeout(() => {
       const dialog = dialogRef.current;
       if (!dialog) return;
-      const first = dialog.querySelector<HTMLElement>('input, textarea, select')
-        ?? dialog.querySelector<HTMLElement>('[tabindex]:not([tabindex="-1"]), button, [href]');
-      first?.focus();
+      const focusable = getDialogFocusableElements(dialog);
+      const firstInput = focusable.find((element) => element.matches("input, textarea, select"));
+      (firstInput ?? focusable[0] ?? dialog).focus();
     }, 50);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
+    };
   }, [open]);
 
   // 键盘事件：Escape 关闭 + 移动端返回键关闭 + Tab 焦点陷阱
@@ -61,24 +94,38 @@ export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg", h
     }
 
     function handleKey(e: KeyboardEvent) {
-      // Escape 或移动端 Backspace（物理返回键映射）关闭
-      if (e.key === "Escape" || (mobile && e.key === "Backspace")) {
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const dialogs = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')
+      );
+      if (dialogs[dialogs.length - 1] !== dialog) return;
+
+      // Escape closes the dialog; mobile Backspace acts as navigation unless text is being edited.
+      const mobileBackspace = mobile && e.key === "Backspace";
+      if (e.key === "Escape" || (mobileBackspace && !isTextEditingTarget(e.target))) {
         e.preventDefault();
         e.stopPropagation();
         onCloseRef.current();
         return;
       }
-      if (e.key === "Tab" && dialogRef.current) {
-        const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-        );
-        if (focusable.length === 0) return;
+      if (e.key === "Tab") {
+        const focusable = getDialogFocusableElements(dialog);
+        if (focusable.length === 0) {
+          e.preventDefault();
+          dialog.focus();
+          return;
+        }
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const activeElement = document.activeElement;
+        if (!dialog.contains(activeElement) || activeElement === dialog) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && activeElement === first) {
           e.preventDefault();
           last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && activeElement === last) {
           e.preventDefault();
           first.focus();
         }
@@ -107,6 +154,7 @@ export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg", h
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        tabIndex={-1}
         className={`flex max-h-[90vh] w-full flex-col rounded-t-3xl border border-[var(--line)] bg-[var(--popover)] shadow-2xl ${responsiveMaxWidth} sm:max-h-[85vh] sm:rounded-3xl`}
         style={dialogStyle}
         onClick={(e) => e.stopPropagation()}
@@ -116,7 +164,7 @@ export function Modal({ open, onClose, title, children, maxWidth = "max-w-lg", h
           <div className="flex items-center gap-2">
             {headerExtra}
             <button
-              className="grid h-8 w-8 place-items-center rounded-full text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
+              className="grid h-12 w-12 place-items-center rounded-full text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)] sm:h-8 sm:w-8"
               type="button"
               aria-label={t("common:buttons.close")}
               data-testid="modal-close-btn"

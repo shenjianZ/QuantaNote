@@ -1569,11 +1569,18 @@ const VditorEditorBase = forwardRef<VditorEditorHandle, VditorEditorProps>(funct
     saveSelection,
     openImagePicker: () => { void openAttachmentPicker(true, false).catch(() => {}); },
     scrollToHeading: (index: number) => {
-      const headings = containerRef.current?.querySelectorAll<HTMLElement>(
-        ".vditor-ir h1, .vditor-ir h2, .vditor-ir h3, .vditor-ir h4, .vditor-ir h5, .vditor-ir h6",
+      const editor = containerRef.current?.querySelector<HTMLElement>(".vditor-ir .vditor-reset");
+      const headings = editor?.querySelectorAll<HTMLElement>(
+        "h1, h2, h3, h4, h5, h6",
       );
       const heading = headings?.[index];
-      heading?.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (!editor || !heading) return;
+      const editorRect = editor.getBoundingClientRect();
+      const headingRect = heading.getBoundingClientRect();
+      editor.scrollTo({
+        top: Math.max(0, editor.scrollTop + headingRect.top - editorRect.top - (editor.clientHeight - headingRect.height) / 2),
+        behavior: "smooth",
+      });
     },
     insertAttachment,
   }), [insertAttachment, openAttachmentPicker, saveSelection]);

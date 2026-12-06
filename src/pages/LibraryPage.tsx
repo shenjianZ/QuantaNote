@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Copy,
   Bookmark,
@@ -19,14 +19,12 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { MarkdownPreviewWithOutline } from "../components/common/MarkdownPreviewWithOutline";
 import { NoteLinksPanel } from "../components/links/NoteLinksPanel";
 import { DocumentOutline, DocumentOutlineToggle } from "../components/editor/DocumentOutline";
 import { NotePropertiesPanel } from "../components/editor/NotePropertiesPanel";
 import { TagsSection } from "../components/editor/TagsSection";
 import { SummarySection } from "../components/editor/SummarySection";
 import { EditorDock } from "../components/dock/EditorDock";
-import { AiChatPanel } from "../components/dock/AiChatPanel";
 import { parseNoteProperties } from "../utils/frontmatter";
 import { parseMarkdownOutline } from "../utils/markdownOutline";
 import { ContentWidthControl } from "../components/common/ContentWidthControl";
@@ -61,6 +59,9 @@ import { getAttachmentItemIds, getNoteLinks, getRecordDateCounts, type NoteLinkD
 import { DEFAULT_NOTE_PROPERTIES } from "../utils/frontmatter";
 import { createSavedSearchId, DEFAULT_SMART_COLLECTIONS, type SavedSearchCriteria, type SavedSearchItemType, type SavedSearchTimeRange } from "../utils/savedSearches";
 import { getMonthRange, shiftMonth } from "../utils/dailyNotes";
+
+const MarkdownPreviewWithOutline = lazy(() => import("../components/common/MarkdownPreviewWithOutline").then((module) => ({ default: module.MarkdownPreviewWithOutline })));
+const AiChatPanel = lazy(() => import("../components/dock/AiChatPanel").then((module) => ({ default: module.AiChatPanel })));
 
 type TabKey = "recent" | "pinned" | "favorite";
 type SortOption = "updated" | "created" | "title" | "priority" | "due";
@@ -222,6 +223,7 @@ export function LibraryPage({
   const searchResults = useSearchStore((s) => s.results);
   const searchTotal = useSearchStore((s) => s.total);
   const searching = useSearchStore((s) => s.searching);
+  const searchError = useSearchStore((s) => s.searchError);
   const searchLoadingMore = useSearchStore((s) => s.loadingMore);
   const searchHasMore = useSearchStore((s) => s.hasMore);
   const search = useSearchStore((s) => s.search);
@@ -675,7 +677,13 @@ export function LibraryPage({
     setReaderActiveHeading(index);
     const container = readerScrollRef.current;
     const heading = container?.querySelectorAll<HTMLElement>(".markdown-heading")[index];
-    heading?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (!container || !heading) return;
+    const containerRect = container.getBoundingClientRect();
+    const headingRect = heading.getBoundingClientRect();
+    container.scrollTo({
+      top: Math.max(0, container.scrollTop + headingRect.top - containerRect.top - container.clientTop),
+      behavior: "smooth",
+    });
   }, []);
 
   return (
@@ -1019,6 +1027,20 @@ export function LibraryPage({
               />
             ) : loading && visibleItems.length === 0 ? (
               <SkeletonList count={6} />
+            ) : normalizedQuery && searchError ? (
+              <div className="grid h-full place-items-center px-8 text-center" role="alert" data-testid="library-search-error">
+                <div>
+                  <div className="text-sm font-medium text-[var(--text)]">{t("library:searchError")}</div>
+                  <button
+                    className="mt-3 rounded-full bg-[var(--field)] px-4 py-2 text-sm text-[var(--text)] hover:bg-[var(--hover)]"
+                    type="button"
+                    data-testid="library-search-retry-btn"
+                    onClick={() => void search(query, itemTypeFilter === "all" ? undefined : itemTypeFilter, searchOptions)}
+                  >
+                    {t("library:retry")}
+                  </button>
+                </div>
+              </div>
             ) : visibleItems.length === 0 ? (
               <div className="grid h-full place-items-center px-8 text-center">
                 <div>
@@ -1231,17 +1253,23 @@ export function LibraryPage({
               style={showDocumentOutline ? ({ "--dock-reserved": `${getDockReservedWidth(dockPanelWidth)}px` } as React.CSSProperties) : undefined}
               onCopy={() => useToastStore.getState().addToast("success", t("common:toast.copySuccess"))}
             >
-              <MarkdownPreviewWithOutline
-                content={previewContent}
-                theme={theme === "light" ? "light" : "dark"}
-                lang={getVditorLang()}
-                testId="reader-preview-layout"
-                attachments={attachments}
-                onNoteLinkClick={handleMarkdownNoteLink}
-                tags={itemTags}
-                summary={selectedItem.summary || ""}
-                outlineEnabled={false}
-              />
+              <Suspense fallback={(
+                <div className="grid min-h-[40vh] place-items-center text-sm text-[var(--muted)]" role="status" data-testid="reader-preview-loading">
+                  {t("common:buttons.loading")}
+                </div>
+              )}>
+                <MarkdownPreviewWithOutline
+                  content={previewContent}
+                  theme={theme === "light" ? "light" : "dark"}
+                  lang={getVditorLang()}
+                  testId="reader-preview-layout"
+                  attachments={attachments}
+                  onNoteLinkClick={handleMarkdownNoteLink}
+                  tags={itemTags}
+                  summary={selectedItem.summary || ""}
+                  outlineEnabled={false}
+                />
+              </Suspense>
               <NoteLinksPanel itemId={selectedItem.id} onOpenNote={onOpenLinkedNote} />
             </div>
 
@@ -1292,12 +1320,18 @@ export function LibraryPage({
                   />
                 ),
                 chat: (
-                  <AiChatPanel
-                    itemId={selectedItem.id}
-                    title={selectedItem.title}
-                    content={previewContent}
-                    onOpenNote={handleOpenItem}
-                  />
+                  <Suspense fallback={(
+                    <div className="grid h-full place-items-center text-xs text-[var(--muted)]" role="status" data-testid="reader-chat-loading">
+                      {t("common:buttons.loading")}
+                    </div>
+                  )}>
+                    <AiChatPanel
+                      itemId={selectedItem.id}
+                      title={selectedItem.title}
+                      content={previewContent}
+                      onOpenNote={handleOpenItem}
+                    />
+                  </Suspense>
                 ),
               }}
             />

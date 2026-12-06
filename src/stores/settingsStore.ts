@@ -228,8 +228,22 @@ function loadSettings(): AppSettings {
     return { ...DEFAULTS };
 }
 
+let settingsPersistSequence = 0;
+
 function persist(settings: AppSettings) {
-    saveSettings({ "quantanote-settings": JSON.stringify(settings) }).catch(() => {});
+    const sequence = ++settingsPersistSequence;
+    useSettingsStore.setState({ settingsPersistenceStatus: "saving" });
+    void saveSettings({ "quantanote-settings": JSON.stringify(settings) })
+        .then(() => {
+            if (sequence === settingsPersistSequence) {
+                useSettingsStore.setState({ settingsPersistenceStatus: "saved" });
+            }
+        })
+        .catch(() => {
+            if (sequence === settingsPersistSequence) {
+                useSettingsStore.setState({ settingsPersistenceStatus: "error" });
+            }
+        });
 }
 
 function toBackendSqlLogConfig(settings: SqlLogSettings): SqlLogConfig {
@@ -382,6 +396,7 @@ function applySettings(settings: AppSettings) {
 
 interface SettingsState {
     settings: AppSettings;
+    settingsPersistenceStatus: "saved" | "saving" | "error";
     hasSelectedLanguage: boolean;
     dbSize: string;
     dbPath: string;
@@ -389,6 +404,7 @@ interface SettingsState {
     autoBackupConfig: AutoBackupConfig | null;
     backupDirPath: string;
     backupFiles: BackupFileInfo[];
+    backupFilesError: boolean;
     logDir: string;
     sqlLogPath: string;
     storageReport: StorageConsistencyReport | null;
@@ -399,6 +415,7 @@ interface SettingsState {
         key: K,
         value: AppSettings[K],
     ) => void;
+    retrySettingsSave: () => void;
     updateSettings: (partial: Partial<AppSettings>) => void;
     addCustomColor: (hex: string, name: string) => void;
     removeCustomColor: (hex: string) => void;
@@ -428,6 +445,7 @@ interface SettingsState {
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
     settings: loadSettings(),
+    settingsPersistenceStatus: "saved",
     hasSelectedLanguage: false,
     dbSize: i18n.t("common:status.calculating"),
     dbPath: "",
@@ -435,6 +453,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     autoBackupConfig: null,
     backupDirPath: "",
     backupFiles: [],
+    backupFilesError: false,
     logDir: "",
     sqlLogPath: "",
     storageReport: null,
@@ -594,6 +613,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
             );
         }
     },
+
+    retrySettingsSave: () => persist(get().settings),
 
     updateSettings: (partial) => {
         const normalizedPartial: Partial<AppSettings> = {
@@ -845,9 +866,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     fetchBackups: async () => {
         try {
             const files = await listBackupsCmd();
-            set({ backupFiles: files });
+            set({ backupFiles: files, backupFilesError: false });
         } catch {
-            set({ backupFiles: [] });
+            set({ backupFiles: [], backupFilesError: true });
         }
     },
 

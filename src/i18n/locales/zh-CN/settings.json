@@ -1,4 +1,8 @@
 {
+  "persistence": {
+    "saveFailed": "设置保存失败，当前更改尚未写入本地数据库。",
+    "retry": "重试保存"
+  },
   "menu": {
     "appearance": "外观",
     "font": "字体",
@@ -84,6 +88,7 @@
     "predefined": "预定义",
     "custom": "自定义",
     "addCustomColor": "添加自定义颜色",
+    "removeCustomColor": "删除自定义颜色 {{name}}",
     "colors": {
       "green": "松绿",
       "blue": "蓝色",

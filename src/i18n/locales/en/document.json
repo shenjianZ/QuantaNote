@@ -15,6 +15,8 @@
   "aiSummaryGenerating": "Generating AI summary...",
   "aiSummaryGenerated": "AI summary generated",
   "aiSummaryEmpty": "This note has no content to summarize",
+  "aiResultStale": "The note changed while this was running. Your latest edits were kept; please try again.",
+  "restoreVersionStale": "You made new edits while the version was being restored. Your latest input was kept.",
   "aiSummaryHint": "Only when clicked, the configured AI service receives the title and body; attachments, PDFs, and OCR content are not read or uploaded.",
   "aiTagsLabel": "Tags",
   "aiTagsNone": "No tags yet",

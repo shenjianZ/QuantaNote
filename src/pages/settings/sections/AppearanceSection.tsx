@@ -109,7 +109,7 @@ export function AppearanceSection({ theme, onThemeChange }: AppearanceSectionPro
                 <SettingsRow label={t("settings:appearance.custom")} stacked>
                     <div className="flex flex-wrap items-center gap-2.5">
                         {settings.customAccentColors.map((c: CustomColor) => (
-                            <div className="group relative" key={c.hex}>
+                            <div className="group hover-reveal-parent relative" key={c.hex}>
                                 <button
                                     className={`settings-color-swatch rounded-full border border-[var(--line)] transition-transform hover:scale-110 ${c.hex === settings.accentColor ? "outline outline-2 outline-offset-2 outline-[var(--accent)]" : ""}`}
                                     style={{ background: c.hex }}
@@ -119,7 +119,9 @@ export function AppearanceSection({ theme, onThemeChange }: AppearanceSectionPro
                                 />
                                 <button
                                     type="button"
-                                    className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--danger)] text-white opacity-0 transition-opacity group-hover:opacity-100"
+                                    className="hover-reveal absolute -right-2 -top-2 flex h-8 w-8 min-h-11 min-w-11 items-center justify-center rounded-full bg-[var(--danger)] text-white"
+                                    aria-label={t("settings:appearance.removeCustomColor", { name: c.name })}
+                                    title={t("settings:appearance.removeCustomColor", { name: c.name })}
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         removeCustomColor(c.hex);
